@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#15120e">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2315120e'/%3E%3Cpath d='M16 7c-6 0-10 4-11 11h22C26 11 22 7 16 7z' fill='%232f5546'/%3E%3Ccircle cx='16' cy='20' r='4' fill='%23ffd98a'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/cormorant-garamond-500-italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face {
   font-family: "Cormorant Garamond";
@@ -16,319 +17,1785 @@
   font-display: swap;
   src: url("fonts/cormorant-garamond-500-italic.woff2") format("woff2");
 }
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/ibm-plex-mono-400.woff2") format("woff2");
+}
 :root {
   --room: #15120e;
+  --room-edge: #0c0a08;
   --light: #e8a95b;
   --title: #f2c879;
   --body: #a8977f;
   --addr: #e8d9c2;
-  --lamp-w: clamp(84px, 15vh, 128px);
+  --lamp-w: clamp(88px, 15.5vh, 132px);
   --lamp-h: calc(var(--lamp-w) * 140 / 120);
-  --mono: "Courier New", Courier, monospace;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --illume: 1;
+  --lit: 1;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html { height: 100%; background: var(--room); }
 body {
+  margin: 0;
+  min-height: 100%;
   background: var(--room);
   color: var(--body);
   font-family: var(--mono);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   -webkit-tap-highlight-color: transparent;
+  transition: background-color .55s ease, color .55s ease;
 }
-body.unhooked { touch-action: none; cursor: none; }
+body.lights-off {
+  background: #0c0e13;
+  color: #6f6c69;
+}
+body.unhooked { touch-action: none; }
+body.mouse-carry { cursor: none; }
+body.mouse-carry #lamp,
+body.mouse-carry #chain { pointer-events: none; }
+
+#vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 85% 75% at 50% 34%, transparent 22%, rgba(12, 10, 8, .65) 100%);
+  transition: opacity .55s ease;
+}
+body.lights-off #vignette { opacity: .82; }
+
+#grain {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  opacity: .035;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
 
 #glow {
-  position: fixed; left: 0; top: 0;
-  width: 760px; height: 760px; margin: -380px 0 0 -380px;
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 820px;
+  height: 820px;
+  margin: -410px 0 0 -410px;
   border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(232,169,91,.26), rgba(232,169,91,.10) 45%, rgba(232,169,91,0));
-  pointer-events: none; z-index: 0; will-change: transform;
+  background: radial-gradient(
+    closest-side,
+    rgba(242, 192, 114, .26),
+    rgba(232, 169, 91, .11) 44%,
+    rgba(232, 169, 91, .03) 72%,
+    rgba(232, 169, 91, 0)
+  );
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
 }
-#moths { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
 
 main {
-  position: relative; z-index: 2;
-  min-height: 100%;
-  display: flex; justify-content: center; align-items: flex-start;
-  padding: calc(var(--lamp-h) + 11vh) 24px 24px;
+  position: relative;
+  z-index: 2;
+  min-height: 100dvh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: calc(var(--lamp-h) + clamp(32px, 10vh, 108px)) 24px 32px;
 }
-.note { text-align: left; }
-.note h1 { font: italic 500 clamp(34px, 7vw, 46px)/1.05 "Cormorant Garamond", Georgia, serif; color: var(--title); margin: 0 0 12px; letter-spacing: .3px; }
-.note p { font-size: clamp(14px, 2.6vw, 16px); line-height: 1.75; margin: 0 0 18px; }
-.note a { color: var(--addr); text-decoration: none; font-size: clamp(13px, 2.4vw, 15px); }
-.note a:hover, .note a:focus-visible { color: var(--title); outline: none; }
-.caret { color: var(--light); animation: blink 1.1s steps(1) infinite; }
+
+.note {
+  text-align: left;
+  filter: brightness(calc(0.56 + 0.44 * var(--illume)));
+  transition: color .55s ease;
+}
+body.lights-off .note {
+  filter: none;
+}
+
+.note h1 {
+  font: italic 500 clamp(36px, 7vw, 48px)/1.05 "Cormorant Garamond", Georgia, serif;
+  color: var(--title);
+  margin: 0 0 14px;
+  letter-spacing: .35px;
+  text-shadow: 0 0 calc(26px * var(--illume) * var(--lit)) rgba(242, 200, 121, calc(.22 * var(--illume) * var(--lit)));
+  transition: color .55s ease, text-shadow .55s ease;
+}
+body.lights-off .note h1 {
+  color: #91887c;
+  text-shadow: none;
+}
+
+.note p {
+  font-size: clamp(13.5px, 2.4vw, 15.5px);
+  line-height: 1.8;
+  margin: 0 0 20px;
+}
+
+.light-status {
+  display: inline-grid;
+  vertical-align: bottom;
+}
+.light-status > span {
+  grid-area: 1 / 1;
+  transition: opacity .45s ease;
+}
+.status-on { opacity: 1; }
+.status-off { opacity: 0; }
+body.lights-off .status-on { opacity: 0; }
+body.lights-off .status-off { opacity: 1; }
+
+.contact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  pointer-events: auto;
+}
+.contact a {
+  color: var(--addr);
+  text-decoration: none;
+  font-size: clamp(13px, 2.3vw, 15px);
+  cursor: pointer;
+  transition: color .4s ease;
+}
+.contact a:hover,
+.contact a:focus-visible {
+  color: var(--title);
+  outline: none;
+}
+body.lights-off .contact a { color: #96928b; }
+body.lights-off .contact a:hover,
+body.lights-off .contact a:focus-visible { color: #c4beb2; }
+
+.caret {
+  color: var(--light);
+  animation: blink 1.1s steps(1) infinite;
+  transition: color .55s ease;
+}
+body.lights-off .caret { color: #7a7a78; }
 @keyframes blink { 50% { opacity: 0; } }
 
-#lamp {
-  position: fixed; left: 0; top: 0; z-index: 3;
-  width: var(--lamp-w); height: var(--lamp-h);
-  padding: 0; border: 0; background: none; cursor: pointer;
-  will-change: transform; touch-action: none;
+#copy-addr {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  margin: 0;
+  font: 400 11.5px/1 var(--mono);
+  color: var(--body);
+  letter-spacing: .04em;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .25s ease, color .25s ease;
 }
-#lamp svg { display: block; width: 100%; height: 100%; overflow: visible; }
-#lamp:focus-visible { outline: 1px dashed rgba(232,169,91,.5); outline-offset: 6px; }
-body.unhooked #lamp { cursor: none; }
+.contact:hover #copy-addr,
+.contact:focus-within #copy-addr,
+#copy-addr.copied {
+  opacity: .72;
+}
+#copy-addr:hover,
+#copy-addr:focus-visible {
+  color: var(--title);
+  opacity: 1;
+  outline: none;
+}
+#copy-addr:focus-visible {
+  outline: 1px dashed rgba(232, 169, 91, .5);
+  outline-offset: 3px;
+}
+#copy-addr.copied { color: var(--title); }
+body.lights-off #copy-addr { color: #7b7975; }
+body.lights-off #copy-addr:hover,
+body.lights-off #copy-addr.copied { color: #c4beb2; }
+@media (hover: none) {
+  #copy-addr { opacity: .45; }
+}
+
+#cord-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
+#hook {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .3s ease;
+}
+body.unhooked #hook {
+  pointer-events: auto;
+  opacity: 1;
+}
+#hook:focus-visible {
+  outline: 1px dashed rgba(232, 169, 91, .6);
+  outline-offset: 2px;
+}
+
+#lamp-rig {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  width: var(--lamp-w);
+  height: var(--lamp-h);
+  transform-origin: 50% 20.714%;
+  pointer-events: none;
+  will-change: transform;
+}
+
+#cone-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#lamp {
+  position: absolute;
+  left: 12%;
+  top: 18%;
+  width: 76%;
+  height: 60%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+}
+#lamp:focus-visible {
+  outline: 1px dashed rgba(232, 169, 91, .55);
+  outline-offset: 5px;
+  border-radius: 8px;
+}
+#lamp-svg {
+  position: absolute;
+  left: -15.789%;
+  top: -30%;
+  width: 131.579%;
+  height: 166.667%;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#chain {
+  position: absolute;
+  left: 55%;
+  top: 68%;
+  width: max(36%, 40px);
+  height: max(36%, 44px);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  transform-origin: 50% 4px;
+}
+#chain:focus-visible {
+  outline: 1px dashed rgba(232, 169, 91, .55);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+#chain-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.chain-glint {
+  opacity: .22;
+  transition: opacity .5s ease;
+}
+body.lights-off .chain-glint {
+  opacity: .72;
+}
 
 #hint {
-  position: fixed; left: 0; top: 0; z-index: 3;
-  font-size: 13px; color: var(--body); white-space: nowrap;
-  opacity: 0; transition: opacity .8s; pointer-events: none;
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  font-size: 12.5px;
+  color: var(--body);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate3d(-50%, 0, 0);
+  transition: opacity .8s ease;
+  pointer-events: none;
 }
-#hint.show { opacity: 1; }
+#hint.show { opacity: .92; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-height: 520px) {
+  :root {
+    --lamp-w: clamp(68px, 19vh, 92px);
+  }
+  main {
+    padding: calc(var(--lamp-h) + 30px) 20px 18px;
+  }
+  .note h1 {
+    font-size: clamp(28px, 5.5vw, 38px);
+    margin-bottom: 8px;
+  }
+  .note p {
+    font-size: clamp(12.5px, 2.2vw, 14px);
+    line-height: 1.55;
+    margin-bottom: 12px;
+  }
+  .contact a {
+    font-size: clamp(12px, 2.1vw, 13.5px);
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .caret { animation: none; }
+  body, .note, .note h1, .light-status > span { transition-duration: .15s; }
 }
 </style>
 </head>
 <body>
-<div id="glow"></div>
-<canvas id="moths"></canvas>
+<div id="vignette" aria-hidden="true"></div>
+<div id="glow" aria-hidden="true"></div>
+<canvas id="stage" aria-hidden="true"></canvas>
 
-<button id="lamp" type="button" aria-label="The lamp" aria-pressed="false">
-<svg viewBox="0 0 120 140" aria-hidden="true">
+<svg id="cord-layer" aria-hidden="true">
   <defs>
-    <linearGradient id="enamel" x1="0" x2="1">
-      <stop offset="0" stop-color="#16291f"/>
-      <stop offset=".28" stop-color="#3f6e58"/>
-      <stop offset=".42" stop-color="#335c49"/>
-      <stop offset="1" stop-color="#14251c"/>
+    <linearGradient id="hook-brass" x1="0" x2="1">
+      <stop offset="0" stop-color="#6d512c"/>
+      <stop offset=".45" stop-color="#d7a863"/>
+      <stop offset="1" stop-color="#5a4120"/>
     </linearGradient>
-    <linearGradient id="brass" x1="0" x2="1">
-      <stop offset="0" stop-color="#6e5029"/>
-      <stop offset=".35" stop-color="#d6a45e"/>
-      <stop offset="1" stop-color="#5e4422"/>
-    </linearGradient>
-    <radialGradient id="inside" cx=".5" cy=".2" r=".8">
-      <stop offset="0" stop-color="#fff4d8"/>
-      <stop offset=".55" stop-color="#f0bd72"/>
-      <stop offset="1" stop-color="#b9782f"/>
-    </radialGradient>
-    <radialGradient id="bulb" cx=".45" cy=".4" r=".6">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset=".5" stop-color="#fff0c8"/>
-      <stop offset="1" stop-color="#ffcf7d"/>
-    </radialGradient>
-    <linearGradient id="cone" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f2c879" stop-opacity=".2"/>
-      <stop offset="1" stop-color="#f2c879" stop-opacity="0"/>
-    </linearGradient>
-    <filter id="soft" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="4"/></filter>
-    <filter id="coneblur" x="-.5" y="-.3" width="2" height="1.6"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="hook-glow" x="-1" y="-1" width="3" height="3">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
   </defs>
-  <path d="M26 94 L94 94 L160 300 L-40 300 Z" fill="url(#cone)" filter="url(#coneblur)"/>
-  <line id="cord" x1="60" y1="-400" x2="60" y2="36" stroke="#3b3129" stroke-width="2.4"/>
-  <rect x="55.5" y="32" width="9" height="8" rx="1.5" fill="url(#brass)"/>
-  <rect x="52" y="39" width="16" height="7" rx="2" fill="url(#brass)"/>
-  <line x1="53" y1="42.5" x2="67" y2="42.5" stroke="#5a4020" stroke-width=".6"/>
-  <path d="M60 45 C39 45 24 60 18 90 Q17 94 21 94 L99 94 Q103 94 102 90 C96 60 81 45 60 45 Z" fill="url(#enamel)"/>
-  <path d="M34 60 C29 68 26 77 24 86" stroke="#ffffff" stroke-opacity=".22" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-  <ellipse cx="60" cy="94" rx="42" ry="6.5" fill="url(#inside)"/>
-  <path d="M18.5 93.5 Q60 101 101.5 93.5" stroke="#4c7c65" stroke-width="2" fill="none" stroke-linecap="round"/>
-  <circle cx="60" cy="96" r="12" fill="#ffd98a" filter="url(#soft)" opacity=".9"/>
-  <ellipse cx="60" cy="97" rx="9" ry="8" fill="url(#bulb)"/>
+  <path id="cord-path" d="" fill="none" stroke="#3c322a" stroke-width="2.3" stroke-linecap="round"/>
+  <g id="hook-metal" opacity="0">
+    <circle id="hook-aura" cx="0" cy="0" r="14" fill="#f2c879" opacity="0" filter="url(#hook-glow)"/>
+    <rect x="-3.5" y="-5" width="7" height="5" rx="1.2" fill="url(#hook-brass)"/>
+    <path d="M0 0 L0 6 C0 10 5 10 5 6.5 C5 4.8 3.6 4.2 2.7 4.8" fill="none" stroke="url(#hook-brass)" stroke-width="2.1" stroke-linecap="round"/>
+  </g>
 </svg>
-</button>
 
-<div id="hint">psst. the lamp comes down.</div>
+<button id="hook" type="button" aria-label="Hang the lamp back up" tabindex="-1"></button>
+
+<div id="lamp-rig">
+  <svg id="cone-svg" viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="cone-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#f4cb7d" stop-opacity=".22"/>
+        <stop offset=".55" stop-color="#e8a95b" stop-opacity=".07"/>
+        <stop offset="1" stop-color="#e8a95b" stop-opacity="0"/>
+      </linearGradient>
+      <filter id="cone-blur" x="-.5" y="-.2" width="2" height="1.5">
+        <feGaussianBlur stdDeviation="10"/>
+      </filter>
+    </defs>
+    <path id="cone" d="M22 94 L98 94 L185 330 L-65 330 Z" fill="url(#cone-grad)" filter="url(#cone-blur)"/>
+  </svg>
+
+  <button id="lamp" type="button" aria-label="Unhook the lamp" aria-pressed="false">
+    <svg id="lamp-svg" viewBox="0 0 120 140" aria-hidden="true">
+      <defs>
+        <linearGradient id="enamel" x1="0" x2="1">
+          <stop offset="0" stop-color="#112119"/>
+          <stop offset=".24" stop-color="#42755e"/>
+          <stop offset=".4" stop-color="#2f5a47"/>
+          <stop offset=".75" stop-color="#1b3428"/>
+          <stop offset="1" stop-color="#0f1d16"/>
+        </linearGradient>
+        <linearGradient id="brass" x1="0" x2="1">
+          <stop offset="0" stop-color="#6b4d26"/>
+          <stop offset=".34" stop-color="#dfb16b"/>
+          <stop offset=".6" stop-color="#a87c3e"/>
+          <stop offset="1" stop-color="#573d1d"/>
+        </linearGradient>
+        <radialGradient id="inside" cx=".5" cy=".18" r=".82">
+          <stop offset="0" stop-color="#fff5da"/>
+          <stop offset=".52" stop-color="#efb96a"/>
+          <stop offset="1" stop-color="#a96a26"/>
+        </radialGradient>
+        <radialGradient id="inside-dark" cx=".5" cy=".2" r=".85">
+          <stop offset="0" stop-color="#2e2924"/>
+          <stop offset="1" stop-color="#171513"/>
+        </radialGradient>
+        <radialGradient id="bulb-lit" cx=".45" cy=".38" r=".62">
+          <stop offset="0" stop-color="#ffffff"/>
+          <stop offset=".45" stop-color="#fff1cb"/>
+          <stop offset=".85" stop-color="#ffcf7d"/>
+          <stop offset="1" stop-color="#e39d48"/>
+        </radialGradient>
+        <radialGradient id="bulb-off" cx=".42" cy=".35" r=".65">
+          <stop offset="0" stop-color="#4e525c" stop-opacity=".55"/>
+          <stop offset=".65" stop-color="#272a31" stop-opacity=".75"/>
+          <stop offset="1" stop-color="#181a20" stop-opacity=".9"/>
+        </radialGradient>
+        <filter id="soft" x="-1" y="-1" width="3" height="3">
+          <feGaussianBlur stdDeviation="4.5"/>
+        </filter>
+        <filter id="fil-glow" x="-1" y="-1" width="3" height="3">
+          <feGaussianBlur stdDeviation="1.4"/>
+        </filter>
+      </defs>
+      <!-- Hanging loop & brass socket -->
+      <circle cx="60" cy="29" r="3.4" fill="none" stroke="url(#brass)" stroke-width="1.8"/>
+      <rect x="55.5" y="32" width="9" height="7.5" rx="1.6" fill="url(#brass)"/>
+      <rect x="51.5" y="38.5" width="17" height="7.5" rx="2.2" fill="url(#brass)"/>
+      <line x1="52.5" y1="42.2" x2="67.5" y2="42.2" stroke="#533a1a" stroke-width=".7"/>
+      <line x1="53.5" y1="39.8" x2="66.5" y2="39.8" stroke="#f2d298" stroke-opacity=".35" stroke-width=".6"/>
+      <!-- Enamel bell shade -->
+      <path d="M60 44.5 C38 44.5 23 60 17.5 90.5 Q16.5 94.5 20.5 94.5 L99.5 94.5 Q103.5 94.5 102.5 90.5 C97 60 82 44.5 60 44.5 Z" fill="url(#enamel)"/>
+      <path d="M35 58.5 C29.5 67 26.2 76.5 24 86.5" stroke="#ffffff" stroke-opacity=".24" stroke-width="2.3" fill="none" stroke-linecap="round"/>
+      <path d="M40 53.5 C37 56 34.8 59.5 33 63" stroke="#ffffff" stroke-opacity=".14" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      <!-- Inner reflector (dark base + lit overlay) -->
+      <ellipse cx="60" cy="94.5" rx="42" ry="6.8" fill="url(#inside-dark)"/>
+      <ellipse id="inside-lit" cx="60" cy="94.5" rx="42" ry="6.8" fill="url(#inside)"/>
+      <path d="M18.2 94 Q60 101.6 101.8 94" stroke="#4f826a" stroke-width="2" fill="none" stroke-linecap="round"/>
+      <!-- Bulb glow, glass & tungsten filament -->
+      <circle id="bulb-glow" cx="60" cy="97.5" r="14" fill="#ffd98a" filter="url(#soft)" opacity=".88"/>
+      <ellipse cx="60" cy="97.5" rx="9" ry="9.2" fill="url(#bulb-off)" stroke="#5b5f69" stroke-opacity=".28" stroke-width=".6"/>
+      <ellipse id="bulb-glass" cx="60" cy="97.5" rx="9" ry="9.2" fill="url(#bulb-lit)"/>
+      <path d="M56.2 93.2 C54.5 95.5 54.4 98.5 55.5 101" stroke="#ffffff" stroke-opacity=".26" stroke-width="1" fill="none" stroke-linecap="round"/>
+      <g id="filament">
+        <path d="M57.6 91.5 L57.9 96.8 M62.4 91.5 L62.1 96.8" stroke="#c89a56" stroke-width=".6" opacity=".7"/>
+        <path id="filament-wire" d="M57.6 96.8 Q58.8 100.4 60 97.4 Q61.2 100.4 62.4 96.8" fill="none" stroke="#fff8e6" stroke-width="1.15" stroke-linecap="round" filter="url(#fil-glow)"/>
+      </g>
+    </svg>
+  </button>
+
+  <button id="chain" type="button" aria-label="Turn the light off" aria-pressed="false">
+    <svg id="chain-svg" viewBox="0 0 40 48" aria-hidden="true">
+      <defs>
+        <linearGradient id="bead-brass" x1="0" x2="1">
+          <stop offset="0" stop-color="#7c5b2f"/>
+          <stop offset=".4" stop-color="#e3b772"/>
+          <stop offset="1" stop-color="#5d4220"/>
+        </linearGradient>
+      </defs>
+      <g id="chain-body">
+        <line x1="20" y1="0" x2="20" y2="28" stroke="#6f532c" stroke-width="1.1"/>
+        <circle cx="20" cy="4.5" r="1.7" fill="url(#bead-brass)"/>
+        <circle cx="20" cy="9.5" r="1.7" fill="url(#bead-brass)"/>
+        <circle cx="20" cy="14.5" r="1.7" fill="url(#bead-brass)"/>
+        <circle cx="20" cy="19.5" r="1.7" fill="url(#bead-brass)"/>
+        <circle cx="20" cy="24.5" r="1.7" fill="url(#bead-brass)"/>
+        <path d="M20 27.5 C17.5 29.5 16.8 32.8 18 35.2 C18.8 36.6 21.2 36.6 22 35.2 C23.2 32.8 22.5 29.5 20 27.5 Z" fill="url(#bead-brass)"/>
+        <circle class="chain-glint" cx="19.1" cy="31.5" r="1.1" fill="#e6eef8"/>
+        <circle class="chain-glint" cx="19.3" cy="14.2" r=".7" fill="#e6eef8"/>
+        <circle class="chain-glint" cx="19.3" cy="24.2" r=".7" fill="#e6eef8"/>
+      </g>
+    </svg>
+  </button>
+</div>
+
+<div id="hint" aria-hidden="true">psst. the lamp comes down.</div>
+<div id="sr-status" class="sr-only" aria-live="polite"></div>
 
 <main>
   <div class="note">
     <h1>evening builds</h1>
-    <p>a quiet corner of<br>the internet.<br>the light's on.</p>
-    <a href="mailto:me@eveningbuilds.com">&gt; me@eveningbuilds.com<span class="caret">_</span></a>
+    <p>a quiet corner of<br>the internet.<br><span class="light-status"><span class="status-on">the light's on.</span><span class="status-off" aria-hidden="true">the light's off.</span></span></p>
+    <div class="contact">
+      <a href="mailto:me@eveningbuilds.com">&gt; me@eveningbuilds.com<span class="caret">_</span></a>
+      <button id="copy-addr" type="button" aria-label="Copy email address">copy</button>
+    </div>
   </div>
 </main>
 
+<div id="grain" aria-hidden="true"></div>
+
 <script>
 (() => {
+  const body = document.body;
+  const rigEl = document.getElementById('lamp-rig');
   const lampEl = document.getElementById('lamp');
+  const chainEl = document.getElementById('chain');
+  const chainBody = document.getElementById('chain-body');
   const glowEl = document.getElementById('glow');
-  const cordEl = document.getElementById('cord');
+  const coneEl = document.getElementById('cone');
+  const insideLit = document.getElementById('inside-lit');
+  const bulbGlow = document.getElementById('bulb-glow');
+  const bulbGlass = document.getElementById('bulb-glass');
+  const filamentWire = document.getElementById('filament-wire');
+  const cordPath = document.getElementById('cord-path');
+  const hookEl = document.getElementById('hook');
+  const hookMetal = document.getElementById('hook-metal');
+  const hookAura = document.getElementById('hook-aura');
   const hintEl = document.getElementById('hint');
-  const canvas = document.getElementById('moths');
+  const srStatus = document.getElementById('sr-status');
+  const copyBtn = document.getElementById('copy-addr');
+  const noteEl = document.querySelector('.note');
+  const h1El = document.querySelector('.note h1');
+  const statusOnEl = document.querySelector('.status-on');
+  const statusOffEl = document.querySelector('.status-off');
+  const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d');
+
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const SPEED = reduced ? 0.5 : 1;
-  const BULB = { x: 60, y: 96 };
+  const CAP = { x: 60, y: 29 };
+  const BULB = { x: 60, y: 97.5 };
+  const MAX_TILT = 26 * Math.PI / 180;
+  const HOOK_ARM_DIST = 56;
+  const HOOK_SNAP_DIST = 44;
 
-  const state = { hung: true };
-  let W = 0, H = 0, dpr = 1, scale = 1, lampW = 0, lampH = 0;
-  const lamp = { x: 0, y: 0 };
+  const state = {
+    hung: true,
+    lightOn: true,
+    litLevel: 1,
+    carryMode: 'none', // 'none' | 'mouse' | 'drag' | 'touch' | 'key'
+    hookArmed: false,
+    hookNear: false,
+    angle: 0,
+    angVel: 0,
+    chainPull: 0,
+    chainVel: 0,
+    chainLag: 0,
+  };
+
+  const lamp = { x: 0, y: 0, vx: 0, vy: 0, speed: 0 };
   const target = { x: 0, y: 0 };
-  let pointer = null;
+  const metrics = {
+    W: 0, H: 0, dpr: 1, scale: 1,
+    hookX: 0, hookY: 0, capY: 0,
+    noteCenterX: 0, noteCenterY: 0,
+    h1Rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+  };
+
+  // Task 3: Living atmosphere — dust motes, varied perching moths & twilight fireflies
+  const SPEED = reduced ? 0.5 : 1;
+  const MOTH_PALETTES = [
+    { w: [232, 214, 184], b: [158, 138, 112] }, // soft cream
+    { w: [218, 184, 134], b: [144, 116, 82] },  // dusty ochre
+    { w: [204, 198, 184], b: [132, 126, 114] }, // pale warm-grey
+  ];
+
+  let dustMotes = [];
   let moths = [];
-  let spawnLeft = 0, spawnTimer = 0;
+  let mothSpawnLeft = 0;
+  let mothSpawnTimer = 0;
+  let stillTime = 0;
+  let perchCooldown = 1.0;
 
-  function measure() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = innerWidth; H = innerHeight;
-    canvas.width = W * dpr; canvas.height = H * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const r = lampEl.getBoundingClientRect();
-    lampW = r.width; lampH = r.height; scale = lampW / 120;
-  }
-  function hookPos() { return { x: W / 2, y: BULB.y * scale }; }
-  function clampToScreen(p) {
-    p.x = Math.max(20, Math.min(W - 20, p.x));
-    p.y = Math.max(20, Math.min(H - 20, p.y));
-  }
+  let fireflies = [];
+  let fireflyDelay = -1;
 
-  function place() {
-    const tx = lamp.x - BULB.x * scale, ty = lamp.y - BULB.y * scale;
-    lampEl.style.transform = `translate(${tx}px, ${ty}px)`;
-    glowEl.style.transform = `translate(${lamp.x}px, ${lamp.y + 40 * scale}px)`;
-    hintEl.style.transform = `translate(${lamp.x - hintEl.offsetWidth / 2}px, ${lamp.y + 30 * scale}px)`;
-  }
-
-  function toggleLamp() {
-    state.hung = !state.hung;
-    document.body.classList.toggle('unhooked', !state.hung);
-    lampEl.setAttribute('aria-pressed', String(!state.hung));
-    cordEl.setAttribute('y1', state.hung ? '-400' : '22');
-    if (!state.hung) {
-      hideHint(true);
-      spawnLeft = 7; spawnTimer = 0;
-      if (!pointer) { target.x = W / 2 + 60; target.y = H * 0.4; }
-    } else {
-      for (const m of moths) m.leaving = true;
-      spawnLeft = 0;
+  function initDust() {
+    dustMotes = [];
+    if (reduced) return;
+    const w = metrics.W || 1280;
+    const h = metrics.H || 800;
+    for (let i = 0; i < 16; i++) {
+      // Seed ~half near the initial lamp cone so subtle motes shimmer right away
+      const nearCenter = i < 8;
+      dustMotes.push({
+        x: nearCenter ? w / 2 + (Math.random() - 0.5) * 260 : Math.random() * w,
+        y: nearCenter ? 70 + Math.random() * 280 : Math.random() * h,
+        vx: (Math.random() - 0.5) * 5,
+        vy: 1.5 + Math.random() * 4.5,
+        r: 0.8 + Math.random() * 1.0,
+        phase: Math.random() * Math.PI * 2,
+        wobSpd: 0.4 + Math.random() * 0.6,
+      });
     }
   }
 
-  let hintShown = false, hoverTimer = null;
+  function syncMoths() {
+    if (!state.hung && state.lightOn) {
+      for (const m of moths) {
+        if (m.mode === 'leaving') m.mode = 'orbit';
+      }
+      mothSpawnLeft = Math.max(0, 8 - moths.length);
+      if (mothSpawnLeft > 0 && mothSpawnTimer <= 0) mothSpawnTimer = 0.15;
+    } else {
+      mothSpawnLeft = 0;
+      stillTime = 0;
+      for (const m of moths) {
+        if (m.mode !== 'leaving') {
+          m.mode = 'leaving';
+          const a = Math.atan2(m.y - lamp.y, m.x - lamp.x) + (Math.random() - 0.5) * 0.9;
+          m.ex = Math.cos(a);
+          m.ey = Math.sin(a);
+        }
+      }
+    }
+  }
+
+  function spawnMoth() {
+    const w = metrics.W || 1280;
+    const h = metrics.H || 800;
+    const side = Math.floor(Math.random() * 4);
+    const x = side === 0 ? -18 : side === 1 ? w + 18 : Math.random() * w;
+    const y = side === 2 ? -18 : side === 3 ? h + 18 : Math.random() * h;
+    moths.push({
+      x, y, vx: 0, vy: 0,
+      ang: Math.random() * Math.PI * 2,
+      spin: (Math.random() < 0.5 ? -1 : 1) * (0.32 + Math.random() * 0.42),
+      r: 32 + Math.random() * 64,
+      size: 4.5 + Math.random() * 3.0,
+      flap: Math.random() * 10,
+      flapRate: 4.2 + Math.random() * 1.6,
+      wob: Math.random() * 100,
+      pal: MOTH_PALETTES[Math.floor(Math.random() * MOTH_PALETTES.length)],
+      mode: 'orbit', // 'orbit' | 'approach' | 'perched' | 'leaving'
+      perchKind: 'shade',
+      perchLX: 0, perchLY: 0, perchTimer: 0, perchAngle: 0,
+      ex: 0, ey: 0,
+    });
+  }
+
+  function spawnFireflies() {
+    const w = metrics.W || 1280;
+    const h = metrics.H || 800;
+    const need = Math.max(0, 7 - fireflies.length);
+    for (let i = 0; i < need; i++) {
+      fireflies.push({
+        x: w * (0.1 + Math.random() * 0.8),
+        y: h * (0.18 + Math.random() * 0.68),
+        vx: (Math.random() - 0.5) * 14,
+        vy: (Math.random() - 0.5) * 10,
+        phase: Math.random() * Math.PI * 2,
+        pulseSpd: (Math.PI * 2) / (4.2 + Math.random() * 2.6),
+        wander: Math.random() * 100,
+        r: 1.6 + Math.random() * 0.7,
+        warmth: Math.random(), // blends #e8e28c and #cfe070
+        fade: 0,
+        fadingOut: false,
+      });
+    }
+  }
+
+  function perchWorldPos(m) {
+    if (m.perchKind === 'h1') return { x: m.perchLX, y: m.perchLY };
+    const sc = metrics.scale;
+    const cosA = Math.cos(-state.angle);
+    const sinA = Math.sin(-state.angle);
+    const lx = m.perchLX * sc;
+    const ly = m.perchLY * sc;
+    return {
+      x: lamp.x + lx * cosA - ly * sinA,
+      y: lamp.y + lx * sinA + ly * cosA,
+    };
+  }
+
+  function drawDust(dt, c) {
+    if (reduced || state.litLevel <= 0.02) return;
+    const w = metrics.W, h = metrics.H;
+    const dx = Math.sin(state.angle);
+    const dy = Math.cos(state.angle);
+    const px = Math.cos(state.angle);
+    const py = -Math.sin(state.angle);
+
+    for (const d of dustMotes) {
+      d.phase += dt * d.wobSpd;
+      d.x += (d.vx + Math.sin(d.phase) * 3.5) * dt;
+      d.y += d.vy * dt;
+      if (d.x < -10) d.x = w + 10;
+      else if (d.x > w + 10) d.x = -10;
+      if (d.y > h + 10) { d.y = -10; d.x = Math.random() * w; }
+
+      const rx = d.x - lamp.x;
+      const ry = d.y - lamp.y;
+      const along = rx * dx + ry * dy;
+      const across = Math.abs(rx * px + ry * py);
+      const dist = Math.hypot(rx, ry);
+
+      let coneMask = 0;
+      if (along > -24 && along < 380) {
+        const halfW = 36 + Math.max(0, along) * 0.45;
+        const edge = Math.max(0, 1 - across / halfW);
+        const depth = along < 0 ? (1 + along / 24) : Math.max(0, 1 - along / 380);
+        coneMask = edge * edge * depth;
+      }
+      const haloMask = Math.max(0, 1 - dist / 220);
+      const shimmer = 0.55 + 0.45 * Math.sin(d.phase * 1.7);
+      const vis = state.litLevel * Math.max(coneMask * 0.92, haloMask * 0.58) * shimmer;
+      if (vis > 0.03) {
+        c.fillStyle = `rgba(246, 214, 152, ${(vis * 0.34).toFixed(3)})`;
+        c.beginPath();
+        c.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+
+  function stepAndDrawMoths(dt, c) {
+    if (mothSpawnLeft > 0) {
+      mothSpawnTimer -= dt;
+      if (mothSpawnTimer <= 0) {
+        if (moths.length < 8) spawnMoth();
+        mothSpawnLeft--;
+        mothSpawnTimer = 0.44;
+      }
+    }
+    if (moths.length === 0) return;
+
+    const fastSwish = !state.hung && lamp.speed > 420;
+    if (!state.hung && state.lightOn && lamp.speed < 35) {
+      stillTime += dt;
+    } else {
+      stillTime = 0;
+    }
+    perchCooldown = Math.max(0, perchCooldown - dt);
+
+    if (stillTime > 1.5 && perchCooldown <= 0) {
+      const busy = moths.filter(m => m.mode === 'perched' || m.mode === 'approach').length;
+      if (busy < 2) {
+        const cand = moths.find(m => m.mode === 'orbit' && Math.hypot(m.x - lamp.x, m.y - lamp.y) < 165);
+        if (cand) {
+          const hr = metrics.h1Rect;
+          const h1Cx = hr.left + hr.width / 2;
+          const h1Cy = hr.top + hr.height / 2;
+          const nearH1 = hr.width > 20 && Math.hypot(lamp.x - h1Cx, lamp.y - h1Cy) < 260;
+          if (nearH1 && Math.random() < 0.45) {
+            cand.perchKind = 'h1';
+            cand.perchLX = hr.left + (0.08 + Math.random() * 0.84) * hr.width;
+            cand.perchLY = hr.top + 3;
+          } else {
+            cand.perchKind = 'shade';
+            const t = (Math.random() - 0.5) * 1.25;
+            cand.perchLX = t * 28;
+            cand.perchLY = -48 + t * t * 22;
+          }
+          cand.mode = 'approach';
+          cand.perchTimer = 2.0 + Math.random() * 2.5;
+          cand.perchAngle = (Math.random() - 0.5) * 0.5;
+          perchCooldown = 1.6 + Math.random() * 1.8;
+        }
+      }
+    }
+
+    for (const m of moths) {
+      m.wob += dt;
+
+      if (fastSwish && (m.mode === 'perched' || m.mode === 'approach')) {
+        m.mode = 'orbit';
+        m.vy -= 55;
+      }
+
+      if (m.mode === 'perched') {
+        const p = perchWorldPos(m);
+        m.x = p.x;
+        m.y = p.y;
+        m.vx = 0;
+        m.vy = 0;
+        m.flap += dt * 0.75 * Math.PI * 2 * SPEED;
+        m.perchTimer -= dt;
+        if (m.perchTimer <= 0) {
+          m.mode = 'orbit';
+          m.vx = (Math.random() - 0.5) * 60;
+          m.vy = -45 - Math.random() * 30;
+        }
+      } else {
+        m.flap += dt * m.flapRate * Math.PI * 2 * SPEED;
+        let tx, ty, k;
+        if (m.mode === 'leaving') {
+          if (!m.ex && !m.ey) {
+            const a = Math.atan2(m.y - lamp.y, m.x - lamp.x);
+            m.ex = Math.cos(a);
+            m.ey = Math.sin(a);
+          }
+          tx = m.x + m.ex * 220;
+          ty = m.y + m.ey * 220;
+          k = 1.5;
+        } else if (m.mode === 'approach') {
+          const p = perchWorldPos(m);
+          tx = p.x;
+          ty = p.y;
+          k = 2.6;
+          if (Math.hypot(tx - m.x, ty - m.y) < 7) {
+            m.mode = 'perched';
+            m.x = tx;
+            m.y = ty;
+            m.vx = 0;
+            m.vy = 0;
+          }
+        } else {
+          m.ang += m.spin * dt * SPEED;
+          const rr = m.r + Math.sin(m.wob * 1.35) * 14;
+          tx = lamp.x + Math.cos(m.ang) * rr;
+          ty = lamp.y + Math.sin(m.ang) * rr * 0.8;
+          k = 1.85;
+          if (fastSwish) {
+            const dist = Math.hypot(m.x - lamp.x, m.y - lamp.y);
+            if (dist < 180) {
+              const push = (1 - dist / 180) * 320 * dt;
+              const ang = Math.atan2(m.y - lamp.y, m.x - lamp.x) + (Math.random() - 0.5) * 0.8;
+              m.vx += Math.cos(ang) * push;
+              m.vy += Math.sin(ang) * push;
+            }
+          }
+        }
+        if (m.mode !== 'perched') {
+          const damp = m.mode === 'approach' ? 2.4 : 1.35;
+          const jitter = m.mode === 'approach' ? 18 : 68;
+          m.vx += ((tx - m.x) * k - m.vx * damp) * dt * SPEED + (Math.random() - 0.5) * jitter * dt * SPEED;
+          m.vy += ((ty - m.y) * k - m.vy * damp) * dt * SPEED + (Math.random() - 0.5) * jitter * dt * SPEED;
+          const sp = Math.hypot(m.vx, m.vy);
+          const maxSp = (m.mode === 'leaving' ? 175 : 145) * SPEED;
+          if (sp > maxSp) { m.vx *= maxSp / sp; m.vy *= maxSp / sp; }
+          m.x += m.vx * dt;
+          m.y += m.vy * dt;
+        }
+      }
+
+      // Draw moth
+      const d = Math.hypot(m.x - lamp.x, m.y - lamp.y);
+      const lit = Math.max(0, 1 - d / 280) * state.litLevel;
+      const heading = m.mode === 'perched' ? m.perchAngle : (Math.atan2(m.vy, m.vx) + Math.PI / 2);
+      const f = m.mode === 'perched'
+        ? (0.42 + 0.14 * Math.sin(m.flap))
+        : (0.32 + 0.68 * Math.abs(Math.sin(m.flap)));
+      const boost = 0.62 + 0.46 * lit;
+      const wr = Math.min(255, Math.round(m.pal.w[0] * boost));
+      const wg = Math.min(255, Math.round(m.pal.w[1] * boost));
+      const wb = Math.min(255, Math.round(m.pal.w[2] * boost));
+      const br = Math.min(255, Math.round(m.pal.b[0] * boost));
+      const bg = Math.min(255, Math.round(m.pal.b[1] * boost));
+      const bb = Math.min(255, Math.round(m.pal.b[2] * boost));
+
+      c.save();
+      c.translate(m.x, m.y);
+      c.rotate(heading);
+      c.fillStyle = `rgba(${wr},${wg},${wb},${(0.5 + 0.44 * lit).toFixed(3)})`;
+      const s = m.size;
+      for (const dir of [-1, 1]) {
+        c.beginPath();
+        c.ellipse(dir * s * 0.74 * f, -s * 0.1, s * 0.8 * f + 0.55, s * 0.94, dir * 0.48, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.ellipse(dir * s * 0.5 * f, s * 0.54, s * 0.5 * f + 0.35, s * 0.54, dir * -0.4, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.fillStyle = `rgba(${br},${bg},${bb},0.94)`;
+      c.beginPath();
+      c.ellipse(0, s * 0.14, s * 0.22, s * 0.74, 0, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    const w = metrics.W, h = metrics.H;
+    moths = moths.filter(m => !(m.mode === 'leaving' && (m.x < -42 || m.x > w + 42 || m.y < -42 || m.y > h + 42)));
+  }
+
+  function stepAndDrawFireflies(dt, c) {
+    if (fireflyDelay >= 0) {
+      fireflyDelay -= dt;
+      if (fireflyDelay <= 0) {
+        fireflyDelay = -1;
+        if (!state.lightOn) spawnFireflies();
+      }
+    }
+    if (fireflies.length === 0) return;
+
+    const w = metrics.W, h = metrics.H;
+    const repulsePts = [];
+    if (lastPointer) repulsePts.push(lastPointer);
+    if (!state.hung) repulsePts.push(lamp);
+
+    for (const f of fireflies) {
+      f.wander += dt * SPEED;
+      f.phase += dt * f.pulseSpd * SPEED;
+
+      if (f.fadingOut) {
+        f.fade = Math.max(0, f.fade - dt / 0.95);
+      } else {
+        f.fade = Math.min(1, f.fade + dt / 1.35);
+      }
+
+      // Calm sinusoidal drift
+      f.vx += Math.sin(f.wander * 0.7 + f.phase * 0.3) * 14 * dt * SPEED;
+      f.vy += Math.cos(f.wander * 0.6 + f.phase * 0.25) * 11 * dt * SPEED;
+
+      // Gently part around pointer / unhooked lamp
+      for (const pt of repulsePts) {
+        const dx = f.x - pt.x;
+        const dy = f.y - pt.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1 && dist < 110) {
+          const push = (1 - dist / 110) * 52 * dt * SPEED;
+          f.vx += (dx / dist) * push;
+          f.vy += (dy / dist) * push;
+        }
+      }
+
+      // Soft screen margin containment
+      if (f.x < 36) f.vx += 18 * dt;
+      else if (f.x > w - 36) f.vx -= 18 * dt;
+      if (f.y < 48) f.vy += 18 * dt;
+      else if (f.y > h - 36) f.vy -= 18 * dt;
+
+      f.vx *= Math.pow(0.92, dt * 60);
+      f.vy *= Math.pow(0.92, dt * 60);
+      const sp = Math.hypot(f.vx, f.vy);
+      const maxSp = 40 * SPEED;
+      if (sp > maxSp) { f.vx *= maxSp / sp; f.vy *= maxSp / sp; }
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+
+      const pulse = reduced ? 0.68 : (0.12 + 0.88 * Math.pow(0.5 + 0.5 * Math.sin(f.phase), 2.4));
+      const glow = f.fade * pulse;
+      if (glow > 0.015) {
+        const rC = Math.round(207 + 25 * f.warmth);
+        const gC = Math.round(224 + 2 * f.warmth);
+        const bC = Math.round(112 + 28 * f.warmth);
+        const haloR = f.r * 7.2;
+        const grad = c.createRadialGradient(f.x, f.y, 0, f.x, f.y, haloR);
+        grad.addColorStop(0, `rgba(${rC},${gC},${bC},${(glow * 0.34).toFixed(3)})`);
+        grad.addColorStop(0.5, `rgba(${rC},${gC},${bC},${(glow * 0.1).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${rC},${gC},${bC},0)`);
+        c.fillStyle = grad;
+        c.beginPath();
+        c.arc(f.x, f.y, haloR, 0, Math.PI * 2);
+        c.fill();
+
+        c.fillStyle = `rgba(246, 242, 186, ${(glow * 0.92).toFixed(3)})`;
+        c.beginPath();
+        c.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    fireflies = fireflies.filter(f => !(f.fadingOut && f.fade <= 0.01));
+  }
+
+  const particles = {
+    onLampToggle() {
+      syncMoths();
+    },
+    onLightToggle(on) {
+      syncMoths();
+      if (!on) {
+        if (fireflies.length > 0) {
+          for (const f of fireflies) f.fadingOut = false;
+          fireflyDelay = -1;
+        } else {
+          fireflyDelay = 1.0;
+        }
+      } else {
+        fireflyDelay = -1;
+        for (const f of fireflies) f.fadingOut = true;
+      }
+    },
+    step(dt, c) {
+      drawDust(dt, c);
+      stepAndDrawMoths(dt, c);
+      stepAndDrawFireflies(dt, c);
+    },
+    hasActive() {
+      return moths.length > 0 || mothSpawnLeft > 0 || fireflies.length > 0 || fireflyDelay >= 0;
+    },
+  };
+  // Task 4: Synthesized Web Audio mechanical foley (lazy init, silent fallback, M mute)
+  const sfx = (() => {
+    let ac = null;
+    let master = null;
+    let noiseBuf = null;
+    let muted = false;
+
+    function ready() {
+      if (muted) return null;
+      try {
+        if (!ac) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return null;
+          ac = new Ctx();
+          const lp = ac.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 4200;
+          lp.Q.value = 0.6;
+          master = ac.createGain();
+          master.gain.value = 0.16;
+          lp.connect(master);
+          master.connect(ac.destination);
+          master._in = lp;
+
+          const len = Math.max(256, Math.round(ac.sampleRate * 0.032));
+          noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+          const data = noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        }
+        if (ac.state === 'suspended' && ac.resume) ac.resume();
+        return ac;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function tone(c, t, freq, freqEnd, dur, gainPeak, type = 'sine') {
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      if (freqEnd !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gainPeak, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g);
+      g.connect(master._in);
+      osc.start(t);
+      osc.stop(t + dur + 0.005);
+    }
+
+    function noiseClick(c, t, freq, q, dur, gainPeak) {
+      if (!noiseBuf) return;
+      const src = c.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(freq, t);
+      bp.Q.value = q;
+      const g = c.createGain();
+      g.gain.setValueAtTime(gainPeak, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(master._in);
+      src.start(t);
+      src.stop(t + dur + 0.005);
+    }
+
+    return {
+      playChain(turningOn) {
+        const c = ready();
+        if (!c) return;
+        const t = c.currentTime + 0.002;
+        // Tiny brass bead chain rattle before the switch snaps
+        tone(c, t, 3250, 2950, 0.013, 0.075);
+        tone(c, t + 0.013, 3520, 3180, 0.013, 0.095);
+        tone(c, t + 0.026, 3360, 3040, 0.014, 0.085);
+        // Miniature rotary-pull brass switch snap
+        const s = t + 0.042;
+        noiseClick(c, s, turningOn ? 2400 : 1750, 2.2, 0.016, 0.44);
+        tone(c, s, turningOn ? 680 : 520, turningOn ? 410 : 300, 0.028, 0.24, 'triangle');
+        tone(c, s, turningOn ? 2150 : 1680, turningOn ? 1850 : 1420, 0.036, 0.14);
+      },
+      playUnhook() {
+        const c = ready();
+        if (!c) return;
+        const t = c.currentTime + 0.002;
+        noiseClick(c, t, 1850, 2.5, 0.011, 0.18);
+        tone(c, t, 1180, 1140, 0.068, 0.14);
+        tone(c, t, 2790, 2710, 0.042, 0.07);
+      },
+      playRehang() {
+        const c = ready();
+        if (!c) return;
+        const t = c.currentTime + 0.002;
+        noiseClick(c, t, 2100, 2.4, 0.011, 0.2);
+        tone(c, t, 1460, 1420, 0.085, 0.15);
+        tone(c, t, 3380, 3290, 0.048, 0.075);
+        tone(c, t + 0.056, 1320, 1280, 0.036, 0.055);
+      },
+      toggleMute() {
+        muted = !muted;
+      },
+    };
+  })();
+
+  // Contact copy affordance
+  let copyTimer = null;
+  copyBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    const addr = 'me@eveningbuilds.com';
+    const done = () => {
+      copyBtn.textContent = 'copied';
+      copyBtn.classList.add('copied');
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyBtn.textContent = 'copy';
+        copyBtn.classList.remove('copied');
+      }, 1800);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(addr).then(done, () => {});
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = addr;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (_) {}
+      ta.remove();
+    }
+  });
+
+  function announce(msg) {
+    srStatus.textContent = '';
+    srStatus.textContent = msg;
+  }
+
+  function clampTarget() {
+    const m = 24;
+    target.x = Math.max(m, Math.min(metrics.W - m, target.x));
+    target.y = Math.max(m, Math.min(metrics.H - m, target.y));
+  }
+
+  function measure() {
+    metrics.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    metrics.W = innerWidth;
+    metrics.H = innerHeight;
+    canvas.width = Math.round(metrics.W * metrics.dpr);
+    canvas.height = Math.round(metrics.H * metrics.dpr);
+    ctx.setTransform(metrics.dpr, 0, 0, metrics.dpr, 0, 0);
+
+    const rigRect = rigEl.getBoundingClientRect();
+    metrics.scale = (rigRect.width || 120) / 120;
+    metrics.hookX = metrics.W / 2;
+    metrics.capY = CAP.y * metrics.scale;
+    metrics.hookY = BULB.y * metrics.scale;
+
+    const nr = noteEl.getBoundingClientRect();
+    metrics.noteCenterX = nr.left + nr.width / 2;
+    metrics.noteCenterY = nr.top + nr.height / 2;
+    metrics.h1Rect = h1El.getBoundingClientRect();
+
+    hintEl.style.left = `${metrics.hookX}px`;
+    hintEl.style.top = `${metrics.hookY + 34 * metrics.scale}px`;
+    hookEl.style.transform = `translate3d(${metrics.hookX}px, ${metrics.capY}px, 0)`;
+    hookMetal.setAttribute('transform', `translate(${metrics.hookX}, ${metrics.capY - 5})`);
+    clampTarget();
+  }
+
+  // Whisper hint
+  let hintShown = false;
+  let hoverTimer = null;
   function showHint() {
     if (hintShown || !state.hung) return;
     hintShown = true;
     hintEl.classList.add('show');
     setTimeout(() => hintEl.classList.remove('show'), 4000);
   }
-  function hideHint(forever) { if (forever) hintShown = true; hintEl.classList.remove('show'); clearTimeout(hoverTimer); }
-  lampEl.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') hoverTimer = setTimeout(showHint, 3000); });
+  function hideHint(forever) {
+    if (forever) hintShown = true;
+    hintEl.classList.remove('show');
+    clearTimeout(hoverTimer);
+  }
+  lampEl.addEventListener('pointerenter', e => {
+    if (e.pointerType === 'mouse' && state.hung) {
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(showHint, 3000);
+    }
+  });
   lampEl.addEventListener('pointerleave', () => clearTimeout(hoverTimer));
 
-  let press = null;
-  lampEl.addEventListener('pointerdown', e => { press = { x: e.clientX, y: e.clientY }; });
+  // Mode & state transitions
+  function setCarryMode(mode) {
+    state.carryMode = mode;
+    body.classList.toggle('mouse-carry', !state.hung && mode === 'mouse');
+  }
+
+  function unhookLamp(mode, startTarget) {
+    if (!state.hung) return;
+    state.hung = false;
+    state.hookArmed = false;
+    state.hookNear = false;
+    setCarryMode(mode);
+    body.classList.add('unhooked');
+    lampEl.setAttribute('aria-pressed', 'true');
+    lampEl.setAttribute('aria-label', 'Hang the lamp back up');
+    hookEl.setAttribute('tabindex', '0');
+    hideHint(true);
+    if (startTarget) {
+      target.x = startTarget.x;
+      target.y = startTarget.y;
+    } else if (mode === 'key') {
+      target.x = metrics.W / 2 + 64;
+      target.y = Math.min(metrics.H * 0.42, metrics.hookY + 130);
+    } else {
+      target.x = lamp.x;
+      target.y = lamp.y;
+    }
+    clampTarget();
+    sfx.playUnhook();
+    particles.onLampToggle(false);
+    announce('Lamp unhooked');
+    ensureLoop();
+  }
+
+  function rehangLamp() {
+    if (state.hung) return;
+    state.hung = true;
+    state.hookArmed = false;
+    state.hookNear = false;
+    setCarryMode('none');
+    body.classList.remove('unhooked');
+    lampEl.setAttribute('aria-pressed', 'false');
+    lampEl.setAttribute('aria-label', 'Unhook the lamp');
+    hookEl.setAttribute('tabindex', '-1');
+    if (!reduced) {
+      state.angVel += Math.max(-2.6, Math.min(2.6, lamp.vx * 0.0045));
+    }
+    sfx.playRehang();
+    particles.onLampToggle(true);
+    announce('Lamp hung back up');
+    ensureLoop();
+  }
+
+  function toggleLight() {
+    state.lightOn = !state.lightOn;
+    body.classList.toggle('lights-off', !state.lightOn);
+    chainEl.setAttribute('aria-pressed', String(!state.lightOn));
+    chainEl.setAttribute('aria-label', state.lightOn ? 'Turn the light off' : 'Turn the light on');
+    statusOnEl.setAttribute('aria-hidden', String(!state.lightOn));
+    statusOffEl.setAttribute('aria-hidden', String(state.lightOn));
+    if (!reduced) {
+      state.chainPull = Math.min(11, state.chainPull + 9.5);
+      state.chainVel = 24;
+      if (state.hung) state.angVel += 0.35;
+    }
+    sfx.playChain(state.lightOn);
+    particles.onLightToggle(state.lightOn);
+    announce(state.lightOn ? 'Light turned on' : 'Light turned off');
+    ensureLoop();
+  }
+
+  // Pointer & touch state machine
+  let lampPress = null;
+  let chainPress = null;
+  let dragging = false;
+  let suppressWindowClickUntil = 0;
+  let lastPointer = null;
+
+  function hookDist(x, y) {
+    return Math.min(
+      Math.hypot(x - metrics.hookX, y - metrics.hookY),
+      Math.hypot(x - metrics.hookX, y - metrics.capY)
+    );
+  }
+
+  lampEl.addEventListener('pointerdown', e => {
+    const pt = e.pointerType || 'mouse';
+    if (pt === 'mouse' && typeof e.button === 'number' && e.button !== 0) return;
+    lampPress = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerType: pt,
+      moved: false,
+      startedUnhook: false,
+      active: true,
+    };
+    if (!state.hung && state.carryMode !== 'mouse') {
+      dragging = true;
+    }
+  });
+
   lampEl.addEventListener('click', e => {
-    if (press && e.detail !== 0) {
-      const moved = Math.hypot(e.clientX - press.x, e.clientY - press.y);
-      press = null;
+    e.stopPropagation();
+    const isKeyboard = e.detail === 0;
+    const p = lampPress;
+    lampPress = null;
+    if (!isKeyboard && performance.now() < suppressWindowClickUntil) {
+      suppressWindowClickUntil = 0;
+      return;
+    }
+    if (!isKeyboard && p) {
+      if (p.startedUnhook) return;
+      const moved = Math.hypot(e.clientX - p.x, e.clientY - p.y);
       if (moved > 8) return;
     }
-    toggleLamp();
-  });
-  addEventListener('pointermove', e => {
-    pointer = { x: e.clientX, y: e.clientY };
-    if (!state.hung) { target.x = e.clientX; target.y = e.clientY; }
-  });
-  addEventListener('pointerdown', e => {
-    pointer = { x: e.clientX, y: e.clientY };
-    if (e.pointerType !== 'mouse' && state.hung && e.target !== lampEl && !lampEl.contains(e.target)) {
-      if (Math.hypot(e.clientX - lamp.x, e.clientY - lamp.y) < 80 + 40 * scale) showHint();
-    }
-    if (!state.hung && e.target !== lampEl && !lampEl.contains(e.target)) { target.x = e.clientX; target.y = e.clientY; }
-  });
-  addEventListener('keydown', e => { if (e.key === 'Escape' && !state.hung) toggleLamp(); });
-  addEventListener('resize', () => { measure(); clampToScreen(target); });
-
-  function spawnMoth() {
-    const side = Math.floor(Math.random() * 4);
-    const x = side === 0 ? -20 : side === 1 ? W + 20 : Math.random() * W;
-    const y = side === 2 ? -20 : side === 3 ? H + 20 : Math.random() * H;
-    moths.push({
-      x, y, vx: 0, vy: 0,
-      ang: Math.random() * Math.PI * 2,
-      spin: (Math.random() < .5 ? -1 : 1) * (0.3 + Math.random() * 0.4),
-      r: 30 + Math.random() * 60,
-      size: 4.5 + Math.random() * 3,
-      flap: Math.random() * 10,
-      wob: Math.random() * 100,
-      leaving: false, ex: 0, ey: 0,
-    });
-  }
-
-  function drawMoth(m) {
-    const d = Math.hypot(m.x - lamp.x, m.y - lamp.y);
-    const lit = Math.max(0, 1 - d / 260);
-    const heading = Math.atan2(m.vy, m.vx) + Math.PI / 2;
-    const f = 0.35 + 0.65 * Math.abs(Math.sin(m.flap));
-    ctx.save();
-    ctx.translate(m.x, m.y);
-    ctx.rotate(heading);
-    const c = Math.round(150 + 90 * lit);
-    ctx.fillStyle = `rgba(${c}, ${Math.round(c * .9)}, ${Math.round(c * .76)}, ${0.55 + 0.4 * lit})`;
-    const s = m.size;
-    for (const dir of [-1, 1]) {
-      ctx.beginPath();
-      ctx.ellipse(dir * s * 0.75 * f, -s * 0.1, s * 0.8 * f + 0.6, s * 0.95, dir * 0.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(dir * s * 0.5 * f, s * 0.55, s * 0.5 * f + 0.4, s * 0.55, dir * -0.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = `rgba(${Math.round(c * .7)}, ${Math.round(c * .6)}, ${Math.round(c * .5)}, .95)`;
-    ctx.beginPath();
-    ctx.ellipse(0, s * 0.15, s * 0.22, s * 0.75, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function stepMoths(dt) {
-    if (spawnLeft > 0) {
-      spawnTimer -= dt;
-      if (spawnTimer <= 0) { spawnMoth(); spawnLeft--; spawnTimer = 5 / 7; }
-    }
-    for (const m of moths) {
-      m.flap += dt * 4.5 * Math.PI * 2 * SPEED;
-      m.wob += dt;
-      let tx, ty;
-      if (m.leaving) {
-        if (!m.ex && !m.ey) {
-          const a = Math.atan2(m.y - lamp.y, m.x - lamp.x) + (Math.random() - .5);
-          m.ex = Math.cos(a); m.ey = Math.sin(a);
-        }
-        tx = m.x + m.ex * 200; ty = m.y + m.ey * 200;
-      } else {
-        m.ang += m.spin * dt * SPEED;
-        const rr = m.r + Math.sin(m.wob * 1.3) * 14;
-        tx = lamp.x + Math.cos(m.ang) * rr;
-        ty = lamp.y + Math.sin(m.ang) * rr * 0.8;
-      }
-      const k = m.leaving ? 1.4 : 1.8;
-      m.vx += ((tx - m.x) * k - m.vx * 1.3) * dt * SPEED + (Math.random() - .5) * 70 * dt * SPEED;
-      m.vy += ((ty - m.y) * k - m.vy * 1.3) * dt * SPEED + (Math.random() - .5) * 70 * dt * SPEED;
-      const sp = Math.hypot(m.vx, m.vy), max = 140 * SPEED;
-      if (sp > max) { m.vx *= max / sp; m.vy *= max / sp; }
-      m.x += m.vx * dt; m.y += m.vy * dt;
-    }
-    moths = moths.filter(m => !(m.leaving && (m.x < -40 || m.x > W + 40 || m.y < -40 || m.y > H + 40)));
-  }
-
-  let last = performance.now();
-  function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
     if (state.hung) {
-      const h = hookPos();
-      lamp.x += (h.x - lamp.x) * Math.min(1, dt * 6);
-      lamp.y += (h.y - lamp.y) * Math.min(1, dt * 6);
+      const mode = isKeyboard ? 'key' : ((p && p.pointerType === 'mouse') ? 'mouse' : 'touch');
+      const start = (!isKeyboard && p) ? { x: e.clientX, y: e.clientY } : null;
+      unhookLamp(mode, start);
     } else {
-      clampToScreen(target);
-      lamp.x += (target.x - lamp.x) * Math.min(1, 0.18 * dt * 60);
-      lamp.y += (target.y - lamp.y) * Math.min(1, 0.18 * dt * 60);
+      rehangLamp();
     }
-    place();
-    ctx.clearRect(0, 0, W, H);
-    stepMoths(dt);
-    for (const m of moths) drawMoth(m);
-    requestAnimationFrame(frame);
+  });
+
+  chainEl.addEventListener('pointerdown', e => {
+    const pt = e.pointerType || 'mouse';
+    if (pt === 'mouse' && typeof e.button === 'number' && e.button !== 0) return;
+    e.stopPropagation();
+    chainPress = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerType: pt,
+      moved: false,
+      active: true,
+    };
+  });
+
+  chainEl.addEventListener('click', e => {
+    e.stopPropagation();
+    const isKeyboard = e.detail === 0;
+    const p = chainPress;
+    chainPress = null;
+    if (!isKeyboard && p) {
+      if (p.moved || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) return;
+    }
+    toggleLight();
+  });
+
+  hookEl.addEventListener('click', e => {
+    e.stopPropagation();
+    if (!state.hung) rehangLamp();
+  });
+
+  addEventListener('pointerdown', e => {
+    const pt = e.pointerType || 'mouse';
+    if (pt === 'mouse' && typeof e.button === 'number' && e.button !== 0) return;
+    lastPointer = { x: e.clientX, y: e.clientY, t: performance.now() };
+    const hitContact = e.target && e.target.closest && e.target.closest('.contact');
+    const hitLamp = e.target === lampEl || lampEl.contains(e.target);
+    const hitChain = e.target === chainEl || chainEl.contains(e.target);
+    const hitHook = e.target === hookEl || hookEl.contains(e.target);
+
+    if (pt !== 'mouse' && state.hung && !hitLamp && !hitChain && !hitContact) {
+      if (Math.hypot(e.clientX - lamp.x, e.clientY - lamp.y) < 90 + 36 * metrics.scale) {
+        showHint();
+      }
+    }
+
+    if (!state.hung && state.carryMode !== 'mouse' && !hitContact && !hitChain && !hitHook) {
+      dragging = true;
+      if (!hitLamp) {
+        target.x = e.clientX;
+        target.y = e.clientY;
+        clampTarget();
+        ensureLoop();
+      }
+    }
+  });
+
+  addEventListener('pointermove', e => {
+    const now = performance.now();
+    const pt = e.pointerType || 'mouse';
+    const prev = lastPointer;
+    lastPointer = { x: e.clientX, y: e.clientY, t: now };
+
+    // Recover cleanly if mouse button was released outside the window
+    if (pt === 'mouse' && typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
+      if (lampPress) lampPress.active = false;
+      if (chainPress) chainPress.active = false;
+      if (dragging) {
+        dragging = false;
+        if (!state.hung && state.carryMode === 'drag') setCarryMode('mouse');
+      }
+    }
+
+    // Subtle breeze nudge when brushing past hung lamp
+    if (state.hung && !reduced && prev && pt === 'mouse') {
+      const dtMs = Math.max(4, now - prev.t);
+      const dist = Math.hypot(e.clientX - lamp.x, e.clientY - (lamp.y - 24 * metrics.scale));
+      if (dist < 68 * metrics.scale) {
+        const vx = (e.clientX - prev.x) / (dtMs / 1000);
+        if (Math.abs(vx) > 120) {
+          const impulse = Math.max(-0.55, Math.min(0.55, vx * 0.00055));
+          state.angVel = Math.max(-1.6, Math.min(1.6, state.angVel + impulse));
+          ensureLoop();
+        }
+      }
+    }
+
+    // Grab-and-drag off hung lamp
+    if (lampPress && lampPress.active && state.hung) {
+      if (Math.hypot(e.clientX - lampPress.x, e.clientY - lampPress.y) > 8) {
+        lampPress.moved = true;
+        lampPress.startedUnhook = true;
+        dragging = true;
+        const mode = lampPress.pointerType === 'mouse' ? 'drag' : 'touch';
+        unhookLamp(mode, { x: e.clientX, y: e.clientY });
+      }
+    }
+
+    // Dragging starting on chain while unhooked moves the lamp instead of firing chain click
+    if (chainPress && chainPress.active && !state.hung) {
+      if (Math.hypot(e.clientX - chainPress.x, e.clientY - chainPress.y) > 8) {
+        chainPress.moved = true;
+        dragging = true;
+      }
+    }
+
+    if (!state.hung) {
+      if (state.carryMode === 'mouse' || dragging) {
+        target.x = e.clientX;
+        target.y = e.clientY;
+        clampTarget();
+        ensureLoop();
+      }
+    }
+  });
+
+  addEventListener('pointerup', e => {
+    if (lampPress) lampPress.active = false;
+    if (chainPress) chainPress.active = false;
+    if (dragging) {
+      dragging = false;
+      const distLamp = hookDist(lamp.x, lamp.y);
+      const distTarget = hookDist(target.x, target.y);
+      if (!state.hung && state.hookArmed && Math.min(distLamp, distTarget) <= HOOK_SNAP_DIST) {
+        suppressWindowClickUntil = performance.now() + 80;
+        rehangLamp();
+      } else if (!state.hung && state.carryMode === 'drag') {
+        suppressWindowClickUntil = performance.now() + 80;
+        setCarryMode('mouse');
+      }
+    }
+  });
+
+  addEventListener('contextmenu', () => {
+    if (lampPress) lampPress.active = false;
+    if (chainPress) chainPress.active = false;
+    dragging = false;
+  });
+
+  addEventListener('pointercancel', () => {
+    if (lampPress) lampPress.active = false;
+    if (chainPress) chainPress.active = false;
+    dragging = false;
+  });
+
+  addEventListener('click', e => {
+    if (performance.now() < suppressWindowClickUntil) {
+      suppressWindowClickUntil = 0;
+      return;
+    }
+    if (!state.hung && state.carryMode === 'mouse') {
+      if (e.target && e.target.closest && e.target.closest('.contact')) return;
+      rehangLamp();
+    }
+  });
+
+  // Keyboard controls
+  const keysHeld = new Set();
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key;
+    if (k === 'Escape' && !state.hung) {
+      e.preventDefault();
+      rehangLamp();
+      return;
+    }
+    if (k === 'l' || k === 'L') {
+      e.preventDefault();
+      toggleLight();
+      return;
+    }
+    if (k === 'm' || k === 'M') {
+      sfx.toggleMute();
+      return;
+    }
+    if (!state.hung && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'w', 'a', 's', 'd', 'W', 'A', 'S', 'D'].includes(k)) {
+      e.preventDefault();
+      if (state.carryMode === 'mouse') setCarryMode('key');
+      keysHeld.add(k.toLowerCase());
+      ensureLoop();
+    }
+  });
+  addEventListener('keyup', e => {
+    keysHeld.delete(e.key.toLowerCase());
+  });
+  addEventListener('blur', () => {
+    keysHeld.clear();
+    dragging = false;
+  });
+
+  // Filament & lighting color interpolation
+  function filamentColor(lit) {
+    if (lit >= 0.55) {
+      const t = (lit - 0.55) / 0.45;
+      const r = 255;
+      const g = Math.round(174 + 74 * t);
+      const b = Math.round(72 + 158 * t);
+      return `rgb(${r},${g},${b})`;
+    }
+    if (lit >= 0.14) {
+      const t = (lit - 0.14) / 0.41;
+      const r = Math.round(212 + 43 * t);
+      const g = Math.round(74 + 100 * t);
+      const b = Math.round(26 + 46 * t);
+      return `rgb(${r},${g},${b})`;
+    }
+    const t = lit / 0.14;
+    const r = Math.round(62 + 150 * t);
+    const g = Math.round(56 + 18 * t);
+    const b = Math.round(52 - 26 * t);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  // DOM write cache to skip redundant mutations
+  const cache = {
+    rig: '', glow: '', cord: '', hookOp: -1, auraOp: -1,
+    lit: -1, illume: -1, chainT: '',
+  };
+
+  function renderDom() {
+    const sc = metrics.scale;
+    const armLen = (BULB.y - CAP.y) * sc;
+    const sinA = Math.sin(state.angle);
+    const cosA = Math.cos(state.angle);
+
+    const capX = lamp.x - armLen * sinA;
+    const capY = lamp.y - armLen * cosA;
+    const hookPendX = metrics.hookX + (metrics.capY + armLen) * sinA;
+    const hookPendY = (metrics.capY + armLen) * cosA;
+    const caughtOnHook = state.hung && Math.hypot(lamp.x - hookPendX, lamp.y - hookPendY) < 8;
+
+    const tx = capX - CAP.x * sc;
+    const ty = capY - CAP.y * sc;
+    const deg = -(state.angle * 180 / Math.PI);
+
+    const rigStr = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) rotate(${deg.toFixed(2)}deg)`;
+    if (rigStr !== cache.rig) {
+      cache.rig = rigStr;
+      rigEl.style.transform = rigStr;
+    }
+
+    const glowX = lamp.x + 42 * sc * sinA;
+    const glowY = lamp.y + 42 * sc * cosA;
+    const glowStr = `translate3d(${glowX.toFixed(1)}px, ${glowY.toFixed(1)}px, 0)`;
+    if (glowStr !== cache.glow) {
+      cache.glow = glowStr;
+      glowEl.style.transform = glowStr;
+    }
+
+    const cordStr = caughtOnHook
+      ? `M ${metrics.hookX.toFixed(1)} 0 L ${capX.toFixed(1)} ${capY.toFixed(1)}`
+      : `M ${metrics.hookX.toFixed(1)} 0 L ${metrics.hookX.toFixed(1)} ${(metrics.capY - 5).toFixed(1)}`;
+    if (cordStr !== cache.cord) {
+      cache.cord = cordStr;
+      cordPath.setAttribute('d', cordStr);
+    }
+
+    const hookOp = caughtOnHook ? 0 : 0.92;
+    if (hookOp !== cache.hookOp) {
+      cache.hookOp = hookOp;
+      hookMetal.setAttribute('opacity', String(hookOp));
+    }
+    const auraOp = (!state.hung && state.hookNear) ? 0.65 : 0;
+    if (auraOp !== cache.auraOp) {
+      cache.auraOp = auraOp;
+      hookAura.setAttribute('opacity', String(auraOp));
+    }
+
+    const chainDeg = (state.chainLag * 180 / Math.PI);
+    const chainStr = `translateY(${state.chainPull.toFixed(2)}px) rotate(${chainDeg.toFixed(2)}deg)`;
+    if (chainStr !== cache.chainT) {
+      cache.chainT = chainStr;
+      chainBody.setAttribute('transform', `translate(0, ${state.chainPull.toFixed(2)}) rotate(${chainDeg.toFixed(2)}, 20, 0)`);
+    }
+
+    const lit = state.litLevel;
+    if (Math.abs(lit - cache.lit) > 0.002) {
+      cache.lit = lit;
+      glowEl.style.opacity = lit.toFixed(3);
+      coneEl.setAttribute('opacity', lit.toFixed(3));
+      insideLit.setAttribute('opacity', lit.toFixed(3));
+      bulbGlass.setAttribute('opacity', Math.pow(lit, 0.7).toFixed(3));
+      bulbGlow.setAttribute('opacity', (0.88 * lit * lit).toFixed(3));
+      filamentWire.setAttribute('stroke', filamentColor(lit));
+      filamentWire.setAttribute('opacity', (0.42 + 0.58 * Math.min(1, lit * 2.2)).toFixed(3));
+      noteEl.style.setProperty('--lit', lit.toFixed(3));
+    }
+
+    const distNote = Math.hypot(lamp.x - metrics.noteCenterX, lamp.y - metrics.noteCenterY);
+    const prox = Math.max(0, Math.min(1, 1 - Math.max(0, distNote - 120) / 560));
+    const illume = state.hung ? 1 : (0.56 + 0.44 * prox);
+    if (Math.abs(illume - cache.illume) > 0.003) {
+      cache.illume = illume;
+      noteEl.style.setProperty('--illume', illume.toFixed(3));
+    }
+  }
+
+  // Frame loop with visibility pause & reduced-motion sleep
+  let rafId = null;
+  let last = performance.now();
+
+  function ensureLoop() {
+    if (rafId !== null || document.hidden) return;
+    last = performance.now();
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function stopLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopLoop();
+    else ensureLoop();
+  });
+
+  function frame(now) {
+    rafId = null;
+    if (document.hidden) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+    last = now;
+
+    // Keyboard steering
+    if (!state.hung && keysHeld.size > 0) {
+      const spd = (reduced ? 220 : 380) * dt;
+      if (keysHeld.has('arrowleft') || keysHeld.has('a')) target.x -= spd;
+      if (keysHeld.has('arrowright') || keysHeld.has('d')) target.x += spd;
+      if (keysHeld.has('arrowup') || keysHeld.has('w')) target.y -= spd;
+      if (keysHeld.has('arrowdown') || keysHeld.has('s')) target.y += spd;
+      clampTarget();
+    }
+
+    // Light level easing (~450ms off, ~300ms on)
+    const litGoal = state.lightOn ? 1 : 0;
+    if (state.litLevel !== litGoal) {
+      const rate = state.lightOn ? (1 / 0.30) : (1 / 0.45);
+      const step = rate * dt;
+      if (Math.abs(litGoal - state.litLevel) <= step) state.litLevel = litGoal;
+      else state.litLevel += Math.sign(litGoal - state.litLevel) * step;
+    }
+
+    // Pull-chain spring
+    if (Math.abs(state.chainPull) > 0.01 || Math.abs(state.chainVel) > 0.05) {
+      const f = -190 * state.chainPull - 18 * state.chainVel;
+      state.chainVel += f * dt;
+      state.chainPull += state.chainVel * dt;
+      if (state.chainPull < 0) { state.chainPull *= 0.25; }
+    } else {
+      state.chainPull = 0;
+      state.chainVel = 0;
+    }
+
+    // Lamp motion & pendulum physics
+    const prevX = lamp.x;
+    const prevY = lamp.y;
+    if (state.hung) {
+      if (reduced) {
+        state.angle = 0;
+        state.angVel = 0;
+      } else {
+        const angAcc = -16 * state.angle - 2.6 * state.angVel;
+        state.angVel += angAcc * dt;
+        state.angle += state.angVel * dt;
+        if (Math.abs(state.angle) < 0.0004 && Math.abs(state.angVel) < 0.002) {
+          state.angle = 0;
+          state.angVel = 0;
+        }
+      }
+      const totalArm = metrics.capY + (BULB.y - CAP.y) * metrics.scale;
+      const goalX = metrics.hookX + totalArm * Math.sin(state.angle);
+      const goalY = totalArm * Math.cos(state.angle);
+      const ease = Math.min(1, dt * 10);
+      lamp.x += (goalX - lamp.x) * ease;
+      lamp.y += (goalY - lamp.y) * ease;
+      if (Math.abs(goalX - lamp.x) < 0.08 && Math.abs(goalY - lamp.y) < 0.08) {
+        lamp.x = goalX;
+        lamp.y = goalY;
+      }
+      lamp.vx = (lamp.x - prevX) / dt;
+      lamp.vy = (lamp.y - prevY) / dt;
+    } else {
+      const k = Math.min(1, 0.19 * dt * 60);
+      lamp.x += (target.x - lamp.x) * k;
+      lamp.y += (target.y - lamp.y) * k;
+      lamp.vx = (lamp.x - prevX) / dt;
+      lamp.vy = (lamp.y - prevY) / dt;
+
+      const dHook = hookDist(lamp.x, lamp.y);
+      if (dHook > HOOK_ARM_DIST) state.hookArmed = true;
+      state.hookNear = state.hookArmed && dHook <= HOOK_SNAP_DIST;
+
+      if (reduced) {
+        state.angle = 0;
+        state.angVel = 0;
+      } else {
+        const targetAng = Math.max(-MAX_TILT, Math.min(MAX_TILT, -lamp.vx * 0.00055));
+        const angAcc = 34 * (targetAng - state.angle) - 7.5 * state.angVel;
+        state.angVel += angAcc * dt;
+        state.angle = Math.max(-MAX_TILT, Math.min(MAX_TILT, state.angle + state.angVel * dt));
+      }
+    }
+    lamp.speed = Math.hypot(lamp.vx, lamp.vy);
+
+    // Secondary chain lag relative to shade angle
+    const lagGoal = reduced ? 0 : Math.max(-0.32, Math.min(0.32, -state.angle * 0.45 - state.angVel * 0.06));
+    state.chainLag += (lagGoal - state.chainLag) * Math.min(1, dt * 10);
+    if (Math.abs(state.chainLag) < 0.0005 && state.angle === 0) state.chainLag = 0;
+
+    renderDom();
+    ctx.clearRect(0, 0, metrics.W, metrics.H);
+    particles.step(dt, ctx);
+
+    // Sleep cleanly under reduced-motion when fully settled and idle
+    const settled = state.hung && state.lightOn && state.litLevel === 1 &&
+      state.angle === 0 && state.angVel === 0 &&
+      state.chainPull === 0 && state.chainLag === 0 &&
+      Math.abs(lamp.x - metrics.hookX) < 0.2 && Math.abs(lamp.y - metrics.hookY) < 0.2;
+
+    if (reduced && settled && !particles.hasActive()) {
+      return;
+    }
+    rafId = requestAnimationFrame(frame);
   }
 
   measure();
-  const h = hookPos(); lamp.x = h.x; lamp.y = h.y; target.x = h.x; target.y = h.y;
-  place();
-  requestAnimationFrame(frame);
+  initDust();
+  lamp.x = metrics.hookX;
+  lamp.y = metrics.hookY;
+  target.x = metrics.hookX;
+  target.y = metrics.hookY;
+  renderDom();
+  ensureLoop();
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => { measure(); renderDom(); });
+  }
+  addEventListener('resize', () => {
+    measure();
+    if (state.hung) {
+      lamp.x = metrics.hookX;
+      lamp.y = metrics.hookY;
+    }
+    renderDom();
+    ensureLoop();
+  });
 })();
 </script>
 </body>
