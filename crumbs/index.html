@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crumbs</title>
+<meta name="description" content="a small night garden, and the ants who live under it.">
+<meta name="theme-color" content="#140d26">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23140d26'/%3E%3Cellipse cx='16' cy='21' rx='7' ry='6' fill='%23d9693a'/%3E%3Ccircle cx='16' cy='11' r='5' fill='%23d9693a'/%3E%3Cpath d='M13 7l-3-4M19 7l3-4' stroke='%23fff1d6' stroke-width='1.600' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root { --cream: #fff1d6; --amber: #ffb454; --ink: #140d26; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--ink); }
+  body { font: 600 16px/1.3 ui-rounded, "SF Pro Rounded", Nunito, Quicksand, system-ui, sans-serif; color: var(--cream); }
+  #game { position: relative; width: 100%; height: 100vh; height: 100svh; min-height: 280px; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; }
+  #grass { position: absolute; inset: 0 0 auto 0; touch-action: none; cursor: crosshair; outline: none; }
+  #grass:focus-visible { box-shadow: inset 0 0 0 3px var(--amber); }
+  #count { position: absolute; left: 16px; top: 12px; pointer-events: none; text-shadow: 0 1px 6px rgba(10, 20, 10, .7); }
+  #count b { display: block; font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; }
+  #buttons { position: absolute; left: 84px; top: 12px; display: flex; gap: 8px; }
+  button, #home { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; color: var(--cream); background: #241a40; border: 2px solid #9d8fc4; border-radius: 50%; cursor: pointer; }
+  button:hover, #home:hover { background: #392b60; }
+  button:focus-visible, #home:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+  svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #sound[aria-pressed="true"] .off, #sound[aria-pressed="false"] .on { display: none; }
+  #note { position: absolute; left: 50%; top: 68px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 8px 16px; border-radius: 20px; background: rgba(24, 16, 46, .92); text-align: center; pointer-events: none; opacity: 0; transition: opacity .35s; }
+  #note.on { opacity: 1; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { #note { transition: none; } }
+</style>
+</head>
+<body>
+<main id="game">
+  <canvas id="c" aria-hidden="true"></canvas>
+  <div id="grass" tabindex="0" role="application" aria-label="Picnic grass. Arrow keys move the marker, Enter drops a crumb, T draws a trail from the nest to the marker."></div>
+  <div id="count"><b id="n">6</b><span>ants</span></div>
+  <div id="buttons">
+    <a id="home" href="../" aria-label="Back to the lamp" title="Back to the lamp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500v5M5 15.500c.4-4.800 3-8 7-8s6.600 3.200 7 8zM10 15.800a2 2 0 0 0 4 0M7.500 19.500l-1 1.500M16.500 19.500l1 1.500"/></svg></a>
+    <button id="sound" type="button" aria-label="Sound" aria-pressed="false" title="Turn sound on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.500V5.500L7.500 9.500z"/><path class="on" d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="off" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
+    <button id="reset" type="button" aria-label="Start over" title="Start over" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2.200-5.100L4.500 9.500M4.500 4.500v5h5"/></svg></button>
+  </div>
+  <div id="note" role="status"></div>
+</main>
+<script id="sim">
+"use strict";
+// The simulation. No drawing or browser calls in here, so it can be tested in Node.
+const ROOMS = [
+  { id: "nursery", name: "Nursery", cost: 20 },
+  { id: "pantry", name: "Pantry", cost: 45 },
+  { id: "garden", name: "Mushroom garden", cost: 75 },
+  { id: "queen", name: "Queen's chamber", cost: 110 },
+];
+const START_ANTS = 6, MAX_ANTS = 60, FOOD_PER_ANT = 4;
+const MAX_CRUMBS = 6, CELL = 10, BERRY_FOOD = 15;
+
+const QUEEN_HOME = ROOMS.reduce((n, r) => n + r.cost, 0);
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function layout(W, H) {
+  const meadowH = Math.round(H * 0.56), soilH = H - meadowH, cx = W / 2;
+  const nest = { x: cx, y: meadowH - 20 };
+  const spread = Math.min(W * 0.25, 230);
+  const rx = Math.min(W * 0.208, 112), ry = Math.min(soilH * 0.18, 56, rx * 0.62);
+  const spots = [[-1, 0.27], [1, 0.34], [-1, 0.75], [1, 0.79]];
+  const rooms = spots.map(([side, fy]) => {
+    const x = cx + side * spread, y = meadowH + soilH * fy;
+    const jy = y - ry * 0.55;
+    const pts = [];
+    const shaft = (y0) => cx + Math.sin((y0 - nest.y) * 0.035) * 7;
+    for (let i = 0; i <= 12; i++) { const yy = lerp(nest.y, jy, i / 12); pts.push([shaft(yy), yy]); }
+    const junction = pts.length - 1, [jx] = pts[junction];
+    for (let i = 1; i <= 12; i++) {
+      const t = i / 12, mx = lerp(jx, x, 0.5), my = jy - 4;
+      const a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t;
+      pts.push([a * jx + b * mx + c * x, a * jy + b * my + c * (y + ry * 0.45)]);
+    }
+    const len = [0];
+    for (let i = 1; i < pts.length; i++) len.push(len[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    return { x, y, rx, ry, pts, len, total: len[len.length - 1], uJunction: len[junction] / len[len.length - 1] };
+  });
+  return { W, H, meadowH, soilH, nest, rooms };
+}
+
+function pointAlong(path, u) {
+  const d = clamp(u, 0, 1) * path.total;
+  let i = 1;
+  while (i < path.len.length - 1 && path.len[i] < d) i++;
+  const t = (d - path.len[i - 1]) / (path.len[i] - path.len[i - 1] || 1);
+  const [ax, ay] = path.pts[i - 1], [bx, by] = path.pts[i];
+  return { x: lerp(ax, bx, t), y: lerp(ay, by, t), a: Math.atan2(by - ay, bx - ax) };
+}
+
+function readSave(raw) {
+  try {
+    const s = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (s && s.v === 1 && Number.isFinite(s.food) && s.food >= 0) return Math.min(1e6, Math.floor(s.food));
+  } catch (e) { /* damaged save: start fresh */ }
+  return 0;
+}
+
+function createSim({ W = 960, H = 560, seed = 1, save = null } = {}) {
+  let rs = seed >>> 0 || 1;
+  const rnd = () => { rs = (rs + 0x6d2b79f5) | 0; let t = Math.imul(rs ^ (rs >>> 15), 1 | rs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const range = (a, b) => a + rnd() * (b - a);
+  const sim = {
+    lay: layout(W, H), time: 0, food: readSave(save), ants: [], crumbs: [], events: [],
+    berry: null, bug: null, rain: 0, vis: [0, 0, 0, 0],
+    nextRain: range(80, 120), nextBug: range(30, 50), nextBerry: range(60, 80),
+  };
+  let grid, stroke = null;
+  const emit = (type, data) => { sim.events.push({ type, ...data }); if (sim.events.length > 200) sim.events.shift(); };
+
+  function makeGrid() {
+    const cols = Math.ceil(sim.lay.W / CELL) + 1, rows = Math.ceil(sim.lay.meadowH / CELL) + 1;
+    return { cols, rows, s: new Float32Array(cols * rows), dx: new Float32Array(cols * rows), dy: new Float32Array(cols * rows) };
+  }
+  grid = makeGrid();
+  sim.grid = () => grid;
+
+  // ---- progress: everything follows from food carried home
+  sim.progress = () => {
+    let left = sim.food;
+    for (let i = 0; i < ROOMS.length; i++) {
+      if (left < ROOMS[i].cost) return { index: i, have: left, cost: ROOMS[i].cost, frac: left / ROOMS[i].cost };
+      left -= ROOMS[i].cost;
+    }
+    return { index: ROOMS.length, have: 0, cost: 0, frac: 0 };
+  };
+  const roomFrac = (i) => { const p = sim.progress(); return i < p.index ? 1 : i === p.index ? p.frac : 0; };
+  sim.antTarget = () => Math.min(MAX_ANTS, START_ANTS + Math.floor(sim.food / FOOD_PER_ANT));
+  // how far along a room's tunnel ants can walk: digging moves this forward
+  const dugTo = (i) => lerp(sim.lay.rooms[i].uJunction, 1, clamp(sim.vis[i] / 0.5, 0, 1));
+  // once the queen is home, ants stop at her doorway instead of climbing over her
+  const walkTo = (i) => i === 3 && sim.food >= QUEEN_HOME ? Math.min(dugTo(i), 0.8) : dugTo(i);
+  sim.dugTo = dugTo;
+
+  function addFood(n) {
+    const before = sim.progress().index;
+    sim.food += n;
+    emit("food", { n });
+    const after = sim.progress().index;
+    for (let i = before; i < after; i++) emit("room", { index: i });
+    while (sim.ants.length < sim.antTarget()) { hatch(); emit("hatch", {}); }
+  }
+
+  function newAnt() {
+    return { x: 0, y: 0, a: 0, state: "under", load: 0, out: 0, follow: 0, ignore: 0, carry: 0,
+      speed: range(0.88, 1.14), step: rnd() * 6, size: 1, squeak: 0, room: 0, u: 0, dir: -1, turn: 0, pause: 0 };
+  }
+  function hatch() {
+    const a = newAnt();
+    a.size = 0.3; a.u = dugTo(0); a.pause = range(0, 1);
+    sim.ants.push(a); placeUnder(a);
+  }
+  function placeUnder(a) {
+    const p = pointAlong(sim.lay.rooms[a.room], a.u);
+    a.x = p.x; a.y = p.y; a.a = a.dir > 0 ? p.a : p.a + Math.PI;
+  }
+  function enterNest(a) {
+    const p = sim.progress(), choices = [];
+    for (let i = 0; i < Math.min(p.index, ROOMS.length); i++) choices.push(i);
+    a.room = p.index < ROOMS.length && (rnd() < 0.6 || !choices.length) ? p.index : choices[Math.floor(rnd() * choices.length)];
+    a.state = "under"; a.u = 0; a.dir = 1; a.carry = 0;
+  }
+  function leaveNest(a) {
+    const n = sim.lay.nest;
+    a.state = "out"; a.out = 0; a.follow = 0; a.ignore = 0; a.load = 0;
+    a.x = n.x; a.y = n.y;
+    // pick a direction, favouring trails that lead away from the door
+    let total = 0.12; const w = [];
+    for (let i = 0; i < 16; i++) {
+      const ang = -Math.PI + (i / 16) * Math.PI * 2;
+      const c = cellAt(n.x + Math.cos(ang) * 24, n.y + Math.sin(ang) * 24);
+      let v = 0;
+      if (c >= 0) v = grid.s[c] * Math.max(0, grid.dx[c] * Math.cos(ang) + grid.dy[c] * Math.sin(ang));
+      w.push(v); total += v;
+    }
+    let r = rnd() * total;
+    a.a = range(-Math.PI * 0.95, -Math.PI * 0.05);
+    for (let i = 0; i < 16; i++) { r -= w[i]; if (r < 0) { a.a = -Math.PI + (i / 16) * Math.PI * 2; break; } }
+  }
+
+  // ---- scent trails: each cell has a strength and a direction that points to food
+  function cellAt(x, y) {
+    if (x < 0 || y < 0 || x >= sim.lay.W || y >= sim.lay.meadowH) return -1;
+    return Math.floor(y / CELL) * grid.cols + Math.floor(x / CELL);
+  }
+  function lay(x, y, dx, dy, amount, replace) {
+    const c = cellAt(x, y); if (c < 0) return;
+    const keep = replace ? 0 : grid.s[c];
+    const nx = grid.dx[c] * keep + dx * amount, ny = grid.dy[c] * keep + dy * amount, m = Math.hypot(nx, ny);
+    if (m > 1e-4) { grid.dx[c] = nx / m; grid.dy[c] = ny / m; }
+    grid.s[c] = replace ? Math.max(grid.s[c], amount) : Math.min(1, grid.s[c] + amount);
+  }
+  function layLine(ax, ay, bx, by, flip) {
+    const d = Math.hypot(bx - ax, by - ay); if (d < 0.01) return;
+    const k = flip ? -1 : 1, dx = (k * (bx - ax)) / d, dy = (k * (by - ay)) / d;
+    for (let t = 0; t <= d; t += CELL / 3) lay(ax + ((bx - ax) * t) / d, ay + ((by - ay) * t) / d, dx, dy, 1, true);
+  }
+  const inMeadow = (x, y) => [clamp(x, 4, sim.lay.W - 4), clamp(y, 4, sim.lay.meadowH - 6)];
+  sim.trailAt = (x, y) => { const c = cellAt(x, y); return c < 0 ? 0 : grid.s[c]; };
+  sim.startStroke = (x, y) => { stroke = [inMeadow(x, y)]; };
+  sim.strokeTo = (x, y) => {
+    if (!stroke) return;
+    const p = inMeadow(x, y), q = stroke[stroke.length - 1];
+    if (Math.hypot(p[0] - q[0], p[1] - q[1]) < 5) return;
+    layLine(q[0], q[1], p[0], p[1], false);
+    stroke.push(p); if (stroke.length > 600) stroke.shift();
+  };
+  sim.endStroke = () => {
+    if (!stroke) return;
+    const pts = stroke; stroke = null;
+    if (pts.length < 2) return;
+    // whichever end is nearer the door is the start, so it works drawn either way
+    const n = sim.lay.nest, dist = (p) => Math.hypot(p[0] - n.x, p[1] - n.y);
+    if (dist(pts[pts.length - 1]) < dist(pts[0])) pts.reverse();
+    if (dist(pts[0]) < 110) pts.unshift([n.x, n.y]);
+    for (let i = 1; i < pts.length; i++) layLine(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], false);
+    emit("trail", {});
+  };
+
+  // ---- things the visitor does
+  sim.crumbSize = (x, y) => {
+    const n = sim.lay.nest, far = Math.hypot(sim.lay.W / 2, sim.lay.meadowH) * 0.85;
+    return Math.round(lerp(2, 8, clamp(Math.hypot(x - n.x, y - n.y) / far, 0, 1)));
+  };
+  sim.dropCrumb = (x, y) => {
+    if (y > sim.lay.meadowH - 8 || y < 0 || x < 0 || x > sim.lay.W) return false;
+    if (sim.crumbs.length >= MAX_CRUMBS) { emit("full", { x, y }); return false; }
+    const size = sim.crumbSize(x, y);
+    x = clamp(x, 12, sim.lay.W - 12); y = clamp(y, 12, sim.lay.meadowH - 14);
+    sim.crumbs.push({ x, y, left: size, size, age: 0, shape: rnd() * 6 });
+    emit("crumb", { x, y });
+    return true;
+  };
+  sim.poke = (x, y, r = 11) => {
+    let best = null, bd = r;
+    for (const a of sim.ants) { const d = Math.hypot(a.x - x, a.y - y); if (d < bd) { bd = d; best = a; } }
+    if (best) { best.squeak = 0.9; emit("squeak", { x: best.x, y: best.y }); return best; }
+    if (sim.bug && !sim.bug.fly && Math.hypot(sim.bug.x - x, sim.bug.y - y) < 18) { sim.bug.fly = 0.01; emit("bugfly", {}); return sim.bug; }
+    return null;
+  };
+
+  sim.resize = (nw, nh) => {
+    const old = sim.lay, og = grid;
+    sim.lay = layout(nw, nh); grid = makeGrid();
+    const kx = nw / old.W, ky = sim.lay.meadowH / old.meadowH;
+    for (let r = 0; r < grid.rows; r++) for (let c = 0; c < grid.cols; c++) {
+      const oc = Math.min(og.cols - 1, Math.floor((c + 0.5) / kx)), or = Math.min(og.rows - 1, Math.floor((r + 0.5) / ky));
+      const i = r * grid.cols + c, j = or * og.cols + oc;
+      grid.s[i] = og.s[j]; grid.dx[i] = og.dx[j]; grid.dy[i] = og.dy[j];
+    }
+    const move = (o) => { o.x *= kx; o.y *= ky; };
+    sim.crumbs.forEach(move); if (sim.berry) move(sim.berry); if (sim.bug) move(sim.bug);
+    for (const a of sim.ants) if (a.state === "under") { a.u = Math.min(a.u, dugTo(a.room)); placeUnder(a); } else move(a);
+    if (stroke) stroke = stroke.map(([x, y]) => [x * kx, y * ky]);
+  };
+  sim.toSave = () => JSON.stringify({ v: 1, food: sim.food });
+
+  // ---- ants
+  // slow down behind another ant going the same way, so lines stay lines
+  function queueing(a) {
+    const cx = Math.cos(a.a), cy = Math.sin(a.a), under = a.state === "under"; let k = 1;
+    for (const b of sim.ants) {
+      if (b === a || (b.state === "under") !== under || b.state === "lift") continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = dx * dx + dy * dy; if (d > 400 || d < 0.01) continue;
+      if (dx * cx + dy * cy < Math.sqrt(d) * 0.6 || Math.cos(b.a) * cx + Math.sin(b.a) * cy < 0.4) continue;
+      k = Math.min(k, 0.35 + 0.65 * clamp((Math.sqrt(d) - 9) / 11, 0, 1));
+    }
+    return k;
+  }
+  function steer(a, want, rate, dt) {
+    let d = want - a.a; d = Math.atan2(Math.sin(d), Math.cos(d));
+    a.a += clamp(d, -rate * dt, rate * dt);
+  }
+  function walk(a, v, dt) {
+    const { W, meadowH } = sim.lay;
+    a.x += Math.cos(a.a) * v * dt; a.y += Math.sin(a.a) * v * dt; a.step += v * dt * 0.35;
+    if (a.x < 8 || a.x > W - 8 || a.y < 8 || a.y > meadowH - 10) {
+      a.x = clamp(a.x, 8, W - 8); a.y = clamp(a.y, 8, meadowH - 10);
+      if (a.state === "out") a.a = Math.atan2(meadowH * 0.5 - a.y, W / 2 - a.x) + range(-0.8, 0.8);
+    }
+  }
+  function stepOut(a, v, dt) {
+    a.out += dt; a.ignore -= dt;
+    const b = sim.berry;
+    if (b && !b.moving && b.team.length < b.need && Math.hypot(b.x - a.x, b.y - a.y) < b.smell) {
+      steer(a, Math.atan2(b.y - a.y, b.x - a.x), 7, dt); walk(a, v, dt);
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 26) { a.state = "lift"; b.team.push(a); emit("lift", { x: b.x, y: b.y }); }
+      return;
+    }
+    let near = null, nd = 46;
+    for (const c of sim.crumbs) { const d = Math.hypot(c.x - a.x, c.y - a.y); if (d < nd) { nd = d; near = c; } }
+    if (near) {
+      steer(a, Math.atan2(near.y - a.y, near.x - a.x), 9, dt); walk(a, nd < 12 ? v * 0.7 : v, dt);
+      if (nd < 7 + near.left * 0.6) {
+        near.left--; a.load = 1; a.state = "carry"; a.carry = 0; a.a += Math.PI;
+        if (near.left <= 0) sim.crumbs.splice(sim.crumbs.indexOf(near), 1);
+      }
+      return;
+    }
+    if (a.out > 32) { a.state = "carry"; a.carry = 0; a.load = 0; return; }  // nothing found: pop home and try again
+    if (a.ignore <= 0) {
+      // look at this spot and both sides, then follow the scent toward food
+      let sx = 0, sy = 0, sum = 0;
+      for (const [f, s] of [[2, 0], [7, -9], [7, 9], [12, 0]]) {
+        const px = a.x + Math.cos(a.a) * f - Math.sin(a.a) * s, py = a.y + Math.sin(a.a) * f + Math.cos(a.a) * s;
+        const c = cellAt(px, py); if (c < 0 || grid.s[c] < 0.04) continue;
+        const w = grid.s[c]; sum += w;
+        sx += w * (grid.dx[c] + ((px - a.x) / 12) * 0.7); sy += w * (grid.dy[c] + ((py - a.y) / 12) * 0.7);
+      }
+      if (sum > 0.04) {
+        a.follow += dt;
+        if (a.follow > 22) { a.follow = 0; a.ignore = 6; }
+        steer(a, Math.atan2(sy, sx) + range(-0.15, 0.15), 8, dt); walk(a, v * 1.12, dt); return;
+      }
+    }
+    // no trail here: a crumb smells stronger the longer it lies around
+    let far = null, fd = 1e9;
+    for (const c of sim.crumbs) { const d = Math.hypot(c.x - a.x, c.y - a.y); if (d < fd && d < 46 + c.age * 12) { fd = d; far = c; } }
+    if (far) { steer(a, Math.atan2(far.y - a.y, far.x - a.x) + Math.sin(a.step * 0.25) * 0.7, 4, dt); walk(a, v * 0.9, dt); return; }
+    a.turn = clamp(a.turn + range(-9, 9) * dt, -1.6, 1.6);
+    a.a += a.turn * dt; walk(a, v * 0.85, dt);
+  }
+  function stepCarry(a, v, dt) {
+    a.carry += dt;
+    const n = sim.lay.nest, hx = n.x - a.x, hy = n.y - a.y, d = Math.hypot(hx, hy) || 1;
+    let wx = hx / d, wy = hy / d;
+    const c = cellAt(a.x, a.y);
+    if (c >= 0 && d > 34 && a.carry < 14 && grid.s[c] > 0.08) { wx = wx * 0.5 - grid.dx[c]; wy = wy * 0.5 - grid.dy[c]; }
+    steer(a, Math.atan2(wy, wx) + range(-0.12, 0.12), 8, dt);
+    const ox = a.x, oy = a.y; walk(a, a.load ? v * 0.92 : v, dt);
+    if (a.load && sim.rain <= 0) {
+      const m = Math.hypot(a.x - ox, a.y - oy);
+      if (m > 1e-3) lay(a.x, a.y, (ox - a.x) / m, (oy - a.y) / m, 0.85 * dt, false);
+    }
+    if (d < 9) enterNest(a);
+  }
+  function stepUnder(a, v, dt) {
+    if (a.pause > 0) { a.pause -= dt; placeUnder(a); return; }
+    a.u += (a.dir * v * 1.35 * dt) / sim.lay.rooms[a.room].total; a.step += v * dt * 0.4;
+    if (a.dir > 0 && a.u >= walkTo(a.room)) {
+      a.u = walkTo(a.room); a.dir = -1; a.pause = range(0.2, 0.9);
+      const n = a.load; a.load = 0; if (n) addFood(n);
+    }
+    placeUnder(a);
+    if (a.dir < 0 && a.u <= 0) leaveNest(a);
+  }
+
+  function stepBerry(dt) {
+    const b = sim.berry, n = sim.lay.nest;
+    if (!b) {
+      if ((sim.nextBerry -= dt) > 0) return;
+      const { W, meadowH } = sim.lay;
+      sim.berry = { x: range(W * 0.12, W * 0.88), y: range(112, Math.max(125, meadowH * 0.52)), need: clamp(Math.ceil(sim.ants.length * 0.35), 4, 12), team: [], smell: 55, moving: false, age: 0 };
+      emit("berry", {}); return;
+    }
+    b.age += dt; b.smell = Math.min(2000, 55 + Math.max(0, b.age - 15) * 9);
+    if (!b.moving && b.team.length >= b.need) { b.moving = true; emit("heave", { x: b.x, y: b.y }); }
+    if (b.moving) {
+      const d = Math.hypot(n.x - b.x, n.y - b.y);
+      b.x += ((n.x - b.x) / (d || 1)) * 24 * dt; b.y += ((n.y - b.y) / (d || 1)) * 24 * dt;
+      if (d < 8) {
+        b.team.forEach((a, i) => { a.load = Math.floor(BERRY_FOOD / b.need) + (i < BERRY_FOOD % b.need ? 1 : 0); enterNest(a); a.pause = i * 0.12; });
+        sim.berry = null; sim.nextBerry = range(70, 110); emit("berryhome", {}); return;
+      }
+    }
+    b.team.forEach((a, i) => {
+      const ang = (i / b.need) * Math.PI * 2 + 0.4;
+      a.x = b.x + Math.cos(ang) * 27; a.y = b.y + Math.sin(ang) * 24;
+      a.a = b.moving ? Math.atan2(n.y - b.y, n.x - b.x) : ang + Math.PI;
+      if (b.moving) a.step += dt * 9;
+    });
+  }
+  function stepBug(dt) {
+    const { W, meadowH } = sim.lay;
+    if (!sim.bug) {
+      if ((sim.nextBug -= dt) > 0) return;
+      const left = rnd() < 0.5;
+      sim.bug = { x: left ? -14 : W + 14, y: range(meadowH * 0.2, meadowH * 0.65), dir: left ? 1 : -1, a: left ? 0 : Math.PI, t: 0, fly: 0 };
+      return;
+    }
+    const b = sim.bug; b.t += dt;
+    if (b.fly) { b.fly += dt; b.y -= 90 * dt * b.fly; b.x += b.dir * 70 * dt; }
+    else { b.a = (b.dir > 0 ? 0 : Math.PI) + Math.sin(b.t * 0.7) * 0.5; b.x += Math.cos(b.a) * 17 * dt; b.y = clamp(b.y + Math.sin(b.a) * 17 * dt, 16, meadowH - 40); }
+    if (b.x < -20 || b.x > W + 20 || b.y < -30) { sim.bug = null; sim.nextBug = range(45, 80); }
+  }
+
+  sim.step = (dt) => {
+    sim.time += dt;
+    if (sim.rain > 0) { sim.rain -= dt; if (sim.rain <= 0) { sim.rain = 0; sim.nextRain = range(90, 140); emit("rainend", {}); } }
+    else if ((sim.nextRain -= dt) <= 0) { sim.rain = 9; emit("rain", {}); }
+    const fade = Math.exp(-dt / (sim.rain > 0 ? 1.5 : 15)), s = grid.s;
+    for (let i = 0; i < s.length; i++) if (s[i]) s[i] = s[i] < 0.02 ? 0 : s[i] * fade;
+    for (let i = 0; i < 4; i++) sim.vis[i] += (roomFrac(i) - sim.vis[i]) * Math.min(1, dt * 2.2);
+    for (const c of sim.crumbs) c.age += dt;
+    stepBerry(dt); stepBug(dt);
+    const hurry = sim.rain > 0 ? 1.25 : 1;
+    for (let i = 0; i < sim.ants.length; i++) {
+      const a = sim.ants[i], v = 46 * a.speed * hurry * queueing(a);
+      a.size = Math.min(1, a.size + dt * 0.25);
+      if (a.squeak > 0) { a.squeak -= dt; if (a.squeak > 0.5 && a.state !== "lift") continue; }
+      if (a.state === "out") stepOut(a, v, dt);
+      else if (a.state === "carry") stepCarry(a, v, dt);
+      else if (a.state === "under") stepUnder(a, v, dt);
+    }
+  };
+
+  for (let i = 0; i < 4; i++) sim.vis[i] = roomFrac(i);
+  const count = sim.antTarget(), open = Math.min(sim.progress().index, 3);
+  for (let i = 0; i < count; i++) {
+    const a = newAnt();
+    a.room = Math.floor(rnd() * (open + 1)); a.u = rnd() * dugTo(a.room); a.pause = i < 6 ? i * 0.4 : rnd() * 5;
+    sim.ants.push(a); placeUnder(a);
+  }
+  return sim;
+}
+</script>
+<script id="art">
+"use strict";
+// The look of the game: an inked night garden. Every shape is drawn by one "pen"
+// (soft moonlit color, then wobbly pencil lines), and light is multiplied on top.
+let W = 960, H = 560, K = 1.5, M = 314, NEST = { x: 480, y: 294 }, LAY = null;
+const TAU = Math.PI * 2, INK = "#1c1029";
+const mk = (w, h) => { const c = document.createElement("canvas"); c.width = Math.ceil(w); c.height = Math.ceil(h); return c; };
+const rand = (s) => () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const css = (a, al = 1) => `rgba(${a.map((v) => Math.round(clamp(v, 0, 255))).join()},${al})`;
+const mix = (a, b, t) => { const A = rgb(a), B = rgb(b); return "#" + A.map((v, i) => Math.round(lerp(v, B[i], t)).toString(16).padStart(2, "0")).join(""); };
+const vary = (h, r, amt = 14) => { const d = (r() - 0.5) * 2 * amt; return "#" + rgb(h).map((v) => Math.round(clamp(v + d + (r() - 0.5) * amt * 0.7, 0, 255)).toString(16).padStart(2, "0")).join(""); };
+const hash = (x, y) => { let n = Math.imul(x, 374761393) + Math.imul(y, 668265263); n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+function noise(x, y) { const X = Math.floor(x), Y = Math.floor(y); let u = x - X, v = y - Y; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return lerp(lerp(hash(X, Y), hash(X + 1, Y), u), lerp(hash(X, Y + 1), hash(X + 1, Y + 1), u), v); }
+const fbm = (x, y) => noise(x, y) * 0.55 + noise(x * 2.1 + 9, y * 2.1) * 0.28 + noise(x * 4.3, y * 4.3 + 5) * 0.17;
+
+const smooth = (c, p) => { const n = p.length, m = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; let s = m(p[n - 1], p[0]); c.beginPath(); c.moveTo(...s); for (let i = 0; i < n; i++) { const e = m(p[i], p[(i + 1) % n]); c.quadraticCurveTo(...p[i], ...e); } c.closePath(); };
+const sharp = (c, p) => { c.beginPath(); p.forEach((q, i) => i ? c.lineTo(...q) : c.moveTo(...q)); c.closePath(); };
+const litDir = (a) => [Math.cos(-a) * -0.6 - Math.sin(-a) * -0.8, Math.sin(-a) * -0.6 + Math.cos(-a) * -0.8];
+
+function pen(c, ang = 0, seed = 5) {
+  const r = rand(seed);
+  const line = (path, w) => { for (let k = 0; k < 2; k++) { c.save(); c.translate((r() - 0.5) * 0.8, (r() - 0.5) * 0.8); path(); c.strokeStyle = INK; c.globalAlpha = k ? 0.4 : 0.92; c.lineWidth = w * (0.85 + r() * 0.4); c.lineJoin = c.lineCap = "round"; c.stroke(); c.restore(); } };
+  const shade = (path, x, y, R, col) => {
+    path(); c.fillStyle = col; c.fill(); const [lx, ly] = litDir(ang), f = c.createLinearGradient(x + lx * R, y + ly * R, x - lx * R, y - ly * R);
+    f.addColorStop(0, "rgba(255,250,235,.45)"); f.addColorStop(0.42, "rgba(230,230,255,0)"); f.addColorStop(0.55, "rgba(40,16,70,0)"); f.addColorStop(1, "rgba(40,16,70,.5)"); path(); c.fillStyle = f; c.fill();
+  };
+  return {
+    oval(x, y, rx, ry, rot, col, o = {}) { const p = () => { c.beginPath(); c.ellipse(x, y, rx, ry, rot, 0, TAU); }; if (Math.min(rx, ry) < 1.5 || o.flat) { p(); c.fillStyle = col; c.fill(); return; } shade(p, x, y, Math.max(rx, ry), col); line(p, o.ink || 1.15); },
+    stick(x1, y1, x2, y2, w, col) { const p = () => { c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); }; c.lineCap = "round"; if (w > 2) { p(); c.lineWidth = w + 2; c.strokeStyle = INK; c.stroke(); } p(); c.lineWidth = w; c.strokeStyle = col; c.stroke(); },
+    poly(pts, col, o = {}) { const p = () => (o.sharp ? sharp : smooth)(c, pts), xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2; shade(p, x, y, Math.max(Math.max(...xs) - x, Math.max(...ys) - y), col); if (!o.flat) line(p, o.ink || 1.15); },
+  };
+}
+// ---------- shapes
+function ant(p, step, load, col) {
+  const [body, head, leg] = col;
+  for (let i = 0; i < 3; i++) for (const s of [-1, 1]) {
+    const w = Math.sin(step + i * 2.1 + (s > 0 ? Math.PI : 0)) * 2.2, x0 = i * 2.5 - 2.4, kx = x0 + (i - 1) * 2.6 + w * 0.6;
+    p.stick(x0, s * 2, kx, s * 6.2, 1.7, leg, { h: 0.3 }); p.stick(kx, s * 6.2, x0 + (i - 1) * 5 + w, s * 9.2, 1.3, leg, { h: 0.2 });
+  }
+  const tw = Math.sin(step);
+  for (const s of [-1, 1]) { p.stick(10, s * 2.6, 13.5, s * 4.6, 1.2, leg, { z: 0.2 }); p.stick(13.5, s * 4.6, 17 + tw * 0.6, s * (5.2 + tw), 1.1, leg, { z: 0.2 }); p.oval(17 + tw * 0.6, s * (5.2 + tw), 1.3, 1.3, 0, head, { z: 0.2, h: 0.2 }); }
+  p.oval(-9, 0, 7, 5.8, 0, body, { h: 0.62 }); p.oval(-3, 0, 2.2, 2, 0, leg, { h: 0.35 }); p.oval(0.8, 0, 3.6, 3.2, 0, mix(body, head, 0.5), { h: 0.5 });
+  p.oval(7, 0, 5.8, 6.2, 0, head, { h: 0.65 });
+  for (const s of [-1, 1]) { p.oval(6.6, s * 4.9, 1.2, 0.9, 0, "#f2857a", { z: 0.4, h: 0.1 }); p.oval(9, s * 2.8, 2.5, 2.7, 0, "#fffaf0", { z: 0.5, h: 0.3, ink: 0.6 }); p.oval(10, s * 2.6, 1.35, 1.5, 0, "#1f1420", { z: 0.75, h: 0.1, flat: 1 }); p.oval(9.7, s * 2.6 - 0.6, 0.5, 0.5, 0, "#ffffff", { z: 0.9, h: 0, flat: 1 }); }
+  if (load) crumb(p, 16.5, 0, 4.4, 9);
+}
+function crumb(p, x, y, r, seed) {
+  const q = rand(Math.floor(seed * 1000) + 7), pts = []; for (let i = 0; i < 9; i++) { const a = i / 9 * TAU, k = r * (0.74 + q() * 0.55); pts.push([x + Math.cos(a) * k, y + Math.sin(a) * k * 0.9]); }
+  p.poly(pts, "#c98242", { ink: r < 9 ? 0.75 : 1.15 }); p.poly(pts.map(([a, b]) => [x + (a - x) * 0.8 - r * 0.06, y + (b - y) * 0.76 - r * 0.1]), "#f3cd8a", { flat: r < 9 });
+  if (r > 5) for (let i = 0; i < 5; i++) { const a = q() * TAU, d = r * 0.5 * q(); p.oval(x + Math.cos(a) * d, y + Math.sin(a) * d - r * 0.1, r * (0.07 + q() * 0.08), r * 0.08, 0, "#c98d48", { z: 0.42, h: 0, flat: 1 }); }
+}
+function berry(p) {
+  p.poly([[0, 21], [-11, 13], [-18, 0], [-16, -11], [-6, -13], [0, -10], [6, -13], [16, -11], [18, 0], [11, 13]], "#d8323a", { z: 0.15, h: 0.75 });
+  for (const [x, y] of [[-10, -4], [-3, -4], [4, -4], [11, -4], [-7, 3], [0, 3], [7, 3], [-3.5, 10], [3.5, 10]]) p.oval(x, y, 0.9, 1.5, 0, "#ffdf8e", { z: 0.85, h: 0.1, flat: 1 });
+  for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.3; p.poly([[0, -12], [Math.cos(a + 0.35) * 7, -12 + Math.sin(a + 0.35) * 4], [Math.cos(a) * 13, -12 + Math.sin(a) * 7], [Math.cos(a - 0.35) * 7, -12 + Math.sin(a - 0.35) * 4]], "#5f9c45", { z: 0.75, h: 0.2 }); }
+  p.stick(0, -13, 2, -21, 2.4, "#5f9c45", { z: 0.7 });
+}
+function ladybug(p) {
+  for (const x of [-5, 1, 6]) for (const s of [-1, 1]) p.stick(x, s * 6, x + 1, s * 13, 1.5, "#2a1a24");
+  p.oval(10, 0, 5.6, 6.4, 0, "#33202b", { h: 0.45 }); p.oval(-2, 0, 13, 11.5, 0, "#d93a32", { z: 0.15, h: 0.75 }); p.stick(-14, 0, 10, 0, 1, "#4d1a20", { z: 0.85, h: 0 });
+  for (const s of [-1, 1]) { for (const [x, y] of [[3, 5], [-4, 6.4], [-9, 3.4]]) p.oval(x, s * y, 2, 1.9, 0, "#33202b", { z: 0.75, h: 0.08, flat: 1 }); p.oval(13, s * 3, 2.2, 2.4, 0, "#fffaf0", { z: 0.4, h: 0.3 }); p.oval(14, s * 2.9, 1.1, 1.3, 0, "#1f1420", { z: 0.75, h: 0, flat: 1 }); }
+}
+function daisy(p, x, y, s, petal = "#fff6e6", eye = "#f2b233", n = 9) { for (let i = 0; i < n; i++) { const a = i / n * TAU + x; p.oval(x + Math.cos(a) * 4.6 * s, y + Math.sin(a) * 4.2 * s, 3.3 * s, 1.7 * s, a, petal, { z: 0.62, h: 0.16, ink: 0.5 }); } p.oval(x, y, 2.7 * s, 2.5 * s, 0, eye, { z: 0.72, h: 0.2, ink: 0.6 }); }
+function lantern(p, x, y) { p.stick(x, y - 17, x, y - 6, 1.1, "#5a3a28"); p.stick(x - 3, y - 6, x + 3, y - 6, 2, "#6d4630"); p.oval(x, y, 5, 6, 0, "#ffc55c", { h: 0.55 }); p.oval(x, y + 0.6, 2.4, 3.2, 0, "#fff1c0", { z: 0.6, h: 0.1, flat: 1 }); }
+function bunting(p, x1, x2, y, cols) { const n = 8, at = (t) => [lerp(x1, x2, t), y + Math.sin(t * Math.PI) * 10]; for (let i = 0; i < n; i++) p.stick(...at(i / n), ...at((i + 1) / n), 1, "#6b4a36"); for (let i = 0; i < n; i++) { const [a, b] = at((i + 0.15) / n), [c, d] = at((i + 0.85) / n); p.poly([[a, b], [c, d], [(a + c) / 2, (b + d) / 2 + 9]], cols[i % cols.length], { sharp: 1, h: 0.2 }); } }
+const face = (p, x, y, sleep) => { for (const s of [-1, 1]) { if (sleep) p.stick(x + s * 2.6 - 1.2, y, x + s * 2.6 + 1.2, y + 0.3, 0.9, "#3a2027", { z: 0.75, h: 0 }); else p.oval(x + s * 2.6, y, 1, 1.3, 0, "#2a1722", { z: 0.75, h: 0, flat: 1 }); p.oval(x + s * 4.4, y + 2, 1.2, 0.8, 0, "#f5a08f", { z: 0.65, h: 0, flat: 1 }); } for (const s of [-1, 1]) p.stick(x, y + 3.4, x + s * 1.5, y + 2.6, 0.8, "#7a3a34", { z: 0.75, h: 0 }); };
+const egg = (p, sleep) => { p.oval(0, 0, 8.4, 11, 0, "#ffdca6"); face(p, 0, -3, sleep); };
+const shroom = (p, s, col) => { p.poly([[-s * 0.24, 0], [-s * 0.18, -s], [s * 0.18, -s], [s * 0.28, 0]], "#f8ead2"); p.poly([[-s, 2 - s], [-s * 0.86, -s * 1.55], [0, -s * 2], [s * 0.86, -s * 1.55], [s, 2 - s], [0, -s * 0.84]], col); for (const [a, b, r] of [[-0.45, 1.36, 0.13], [0.05, 1.66, 0.16], [0.48, 1.3, 0.11]]) p.oval(a * s, -b * s, r * s, r * s * 0.8, 0, "#fffbe9", { flat: 1 }); };
+function queen(p, blink) {
+  p.oval(24, 6, 25, 15, 0.08, "#d9763a"); for (const x of [16, 27, 38]) p.stick(x, -6, x + 1, 18, 1.6, "#8f3f24"); p.oval(-4, 6, 9, 9, 0, "#e58745");
+  for (const s of [-1, 1]) { p.stick(-19 + s * 6, -14, -19 + s * 13, -23, 1.6, "#5a2a26"); p.oval(-19 + s * 13, -23, 1.9, 1.9, 0, "#f0a066"); }
+  p.oval(-19, -2, 15, 14, 0, "#f59d5c"); for (const s of [-1, 1]) { const x = -19 + s * 6; if (blink) p.stick(x - 3.4, -1, x + 3.4, -1, 1.4, INK); else { p.oval(x, -2, 4.4, 5, 0, "#fffaf0", { ink: 0.8 }); p.oval(x + 0.3, -1.2, 2.3, 2.9, 0, INK, { flat: 1 }); p.oval(x - 0.5, -2.4, 0.9, 0.9, 0, "#ffffff", { flat: 1 }); } p.oval(-19 + s * 10.4, 4.4, 2.4, 1.6, 0, "#ff9d8c", { flat: 1 }); }
+  for (const s of [-1, 1]) p.stick(-19, 6.4, -19 + s * 2.6, 5, 1.1, "#5a2520"); p.poly([[-29, -13], [-31, -25], [-24, -19], [-19, -28], [-14, -19], [-7, -25], [-9, -13]], "#ffd257", { sharp: 1 });
+}
+// Rooms are drawn around x = 0. "top" hangs from the ceiling, "back" stands on the floor (y = 26).
+const DECOR = {
+  nursery: { top(p) { bunting(p, -78, 6, -30, ["#f0866a", "#ffd37a", "#8fc7b4"]); lantern(p, 40, -18); }, back(p) { p.oval(33, 21, 5, 5, 0, "#f0866a"); p.stick(29, 20, 37, 20, 1, "#fff0d4"); },
+    front(p) { for (const [x, n] of [[-62, 1], [-18, 2], [66, 1]]) { const w = 9 + n * 8; p.poly([[x - w, 9], [x - w * 0.5, 15], [x, 17], [x + w * 0.5, 15], [x + w, 9], [x + w * 0.8, 23], [x, 28], [x - w * 0.8, 23]], "#86b85a"); p.stick(x - w * 0.6, 19, x + w * 0.6, 19, 1, "#c4e08c"); } } },
+  pantry: { top(p) { lantern(p, -46, -18); }, back(p) {
+    const plank = (x1, x2, y) => p.poly([[x1, y], [x2, y], [x2, y + 4], [x1, y + 4]], "#b57a48", { sharp: 1 }), jar = (x, y, c, h = 14) => { p.poly([[x - 6, y - h], [x + 6, y - h], [x + 7, y - 1], [x - 7, y - 1]], c); p.stick(x - 4, y - h - 1, x + 4, y - h - 1, 3.2, "#f6e4c4"); p.stick(x - 3.4, y - h + 5, x - 3.8, y - 5, 1.2, "#fff3d6"); };
+    plank(-16, 82, -8); plank(-26, 90, 24); jar(-4, -8, "#f0a63a"); jar(13, -8, "#d9575a", 11); jar(30, -8, "#f0a63a", 16); p.oval(50, -14, 6.5, 6.5, 0, "#dd4a4c"); p.stick(50, -20, 53, -25, 1.3, "#7fae56"); p.oval(66, -13, 5.5, 5.5, 0, "#8a74c4"); jar(76, 24, "#e8c25a", 20);
+    p.poly([[-80, 6], [-58, 6], [-54, 16], [-60, 27], [-78, 27], [-84, 16]], "#d9b07a"); p.stick(-76, 6, -62, 6, 3, "#9a6a42"); } },
+  garden: { top(p) { lantern(p, 74, -18); }, back(p) { for (const x of [-82, 58, 68]) { p.stick(x, 26, x, 17, 1.6, "#7fae56"); p.oval(x - 3, 16, 3.6, 2, 0.5, "#a4d272", { ink: 0.7 }); p.oval(x + 3, 15, 3.6, 2, -0.5, "#a4d272", { ink: 0.7 }); } } },
+  queen: { top(p) { bunting(p, -84, 84, -34, ["#c9546a", "#ffd37a"]); }, back(p) { p.poly([[-44, 16], [44, 16], [52, 25], [40, 31], [-40, 31], [-52, 25]], "#c04a62"); } },
+};
+const EGGS = [[-62, 10, 0], [-25.5, 10, -0.12], [-10.5, 10, 0.12], [66, 10, 0]], SHROOMS = [[-66, 16, 0], [-24, 26, 1], [-46, 11, 2], [22, 17, 0], [44, 11, 2], [2, 9, 2]], CAPS = ["#5fd0ba", "#48bfae", "#9be8d2"];
+const FINDS = [   // little things buried in the soil: [radius, draw]
+  [22, (p) => { p.oval(0, 0, 21, 19, 0, "#d8c0a4"); for (let i = 0; i < 22; i++) { const a = i * 0.55, r = 18 - i * 0.78, b = a + 0.55, q = r - 0.78; p.stick(Math.cos(a) * r, Math.sin(a) * r * 0.9, Math.cos(b) * q, Math.sin(b) * q * 0.9, 1.5, "#8d7264"); } }],
+  [14, (p) => { p.oval(0, 0, 13, 12, 0.2, "#6fb0c8"); p.oval(0, 0, 9, 8.4, 0.2, "#8fcbe0", { ink: 0.6 }); for (const [x, y] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) p.oval(x, y, 1.4, 1.4, 0, INK, { flat: 1 }); }],
+  [20, (p) => { p.stick(-8, 0, 18, 5, 3.4, "#e0b04c"); p.stick(11, 4, 10, 11, 3, "#e0b04c"); p.stick(17, 5, 16, 11, 3, "#e0b04c"); p.oval(-14, -1, 8, 8, 0, "#e0b04c"); p.oval(-14, -1, 3.6, 3.6, 0, "#4a3350"); }],
+  ...[1, 0.8, 1.1, 0.7, 0.9, 0.75].map((s) => [20 * s, (p) => { for (let i = 0; i < 4; i++) { const a = -2.3 + i * 0.5, l = (12 + (i % 2) * 7) * s, q = 3.6 * s, X = Math.cos(a) * l, Y = 6 * s + Math.sin(a) * l, sn = Math.sin(a) * q, cs = Math.cos(a) * q; p.poly([[-sn, 6 * s + cs], [X - sn * 0.8, Y + cs * 0.8], [X + Math.cos(a) * 5 * s, Y + Math.sin(a) * 5 * s], [X + sn * 0.8, Y - cs * 0.8], [sn, 6 * s - cs]], i % 2 ? "#9fdcf6" : "#c7b3fb", { sharp: 1 }); } }]),
+  ...[11, 9, 13, 8, 10, 12, 7, 9].map((r, i) => [r, (p) => p.oval(0, 0, r, r * 0.78, i, i % 2 ? "#a99ab0" : "#93849f")]),
+];
+const BL = () => clamp(W / 700, 0.62, 1);   // picnic blanket, smaller on phones
+function blanketAt(x, y) { const k = BL(), a = 0.6, dx = (x - W - 6) / k, dy = (y + 8) / k, u = Math.cos(a) * dx + Math.sin(a) * dy, v = -Math.sin(a) * dx + Math.cos(a) * dy; if (v > 84 + Math.sin(u * 0.045) * 4 || u < -170) return 0; const s = 21; return 1 + ((Math.floor(u / s) & 1) + (Math.floor(v / s) & 1)); }
+function picnic(p) {   // plate, cake and cup on the blanket
+  p.oval(-45, 22, 32, 28, 0, "#f7efe0", { z: 0.6, h: 0.12 }); p.oval(-45, 22, 23, 20, 0, "#e9dcc6", { z: 0.66, h: 0.04 }); const cx = -45, cy = 21, wedge = (r, k) => { const q = [[cx, cy]]; for (let i = 0; i <= 14; i++) { const a = 2.5 + i / 14 * 5.1; q.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r * k]); } return q; };
+  p.poly(wedge(19, 0.88), "#cf8a45", { sharp: 1, z: 0.68, h: 0.16 }); p.poly(wedge(15.5, 0.88), "#ffe9c4", { sharp: 1, z: 0.8, h: 0.08 }); for (let i = 0; i < 6; i++) { const a = 2.85 + i * 0.88; p.oval(cx + Math.cos(a) * 10.5, cy + Math.sin(a) * 9.2, 3.3, 3.1, 0, "#d8323a", { z: 0.85, h: 0.14, ink: 0.6 }); }
+  for (const [x, y] of [[-67, 38], [-74, 33], [-62, 43]]) p.oval(x, y, 1.8, 1.5, 0, "#cf8a45", { z: 0.7, h: 0.1 });
+}
+// Hand-shaped room and tunnel outlines
+function roomPts(R, i, s, grow = 0) { const pts = []; for (let k = 0; k < 22; k++) { const a = k / 22 * TAU, n = noise(Math.cos(a) * 1.7 + i * 31 + 9, Math.sin(a) * 1.7 + i * 7 + 9) - 0.5, sy = Math.sin(a); const sx = Math.sign(Math.cos(a)) * Math.pow(Math.abs(Math.cos(a)), 0.82); pts.push([R.x + sx * ((R.rx + 2) * s * (1 + n * 0.16) + grow), R.y + (sy > 0 ? 0.88 * Math.pow(sy, 0.6) * (R.ry - 4) : sy * (R.ry + 5) * (1 + n * 0.22)) * s + Math.sign(sy) * grow * Math.min(1, Math.abs(sy) * 1.6)]); } return pts; }
+const roomGrow = (sim, i) => { const v = clamp((sim.vis[i] - 0.35) / 0.65, 0, 1); return v * (2 - v); };
+function blade(c, x, y, len, lean, w, col) { c.beginPath(); c.moveTo(x - w / 2, y); c.quadraticCurveTo(x - w * 0.3 + lean * 0.3, y - len * 0.6, x + lean, y - len); c.quadraticCurveTo(x + w * 0.6 + lean * 0.3, y - len * 0.5, x + w / 2, y); c.closePath(); c.fillStyle = col; c.fill(); }
+const edgeY = (x) => M - 3 + Math.sin(x * 0.021) * 4 + Math.sin(x * 0.067 + 1) * 2;
+const canvasK = (w = W, h = H) => { const cv = mk(w * K, h * K), c = cv.getContext("2d"); c.scale(K, K); return [cv, c]; };
+const ANTS = ["#e07a45", "#ffb27a", "#6a3340"], ANT = 48, TURNS = 36, POSE = 8;
+
+const art = {
+  stamps: new Map(), sparks: [], lit: [0, 0, 0, 0], top: 0,
+  // call when the size changes: repaints everything that stands still
+  setSize(w, h, k, lite) {
+    W = w; H = h; K = k; LAY = layout(W, H); M = LAY.meadowH; NEST = LAY.nest; this.top = NEST.y - 24; this.dug = -1; this.stamps.clear();
+    this.bg = this.paintGround(); this.front = this.paintLeaves(); this.inside = this.paintInside();
+    const q = lite ? 6 : 3; this.lv = mk(W / q, H / q); this.l = this.lv.getContext("2d"); this.l.scale(1 / q, 1 / q);
+    const ball = (col, n) => { const v = mk(n, n), q = v.getContext("2d"), m = n / 2, g = q.createRadialGradient(m, m, 0, m, m, m), a = rgb(col); for (const [s, al] of [[0, 1], [0.2, 0.62], [0.45, 0.26], [0.75, 0.06], [1, 0]]) g.addColorStop(s, css(a, al)); q.fillStyle = g; q.fillRect(0, 0, n, n); return v; };
+    this.amber = ball("#ffb050", 96); this.teal = ball("#58e0cc", 96); this.moon = ball("#7f9cf0", 96); this.spark = ball("#ffb050", 24); this.core = ball("#fff0c8", 16);
+  },
+  stamp(key, w, h, fn, ang = 0) { let v = this.stamps.get(key); if (!v) { const [cv, c] = canvasK(w, h); c.translate(w / 2, h / 2); c.rotate(ang); fn(pen(c, ang)); this.stamps.set(key, v = cv); } return v; },
+  put(c, key, x, y, w, h, fn, o = {}) { const s = o.s ?? 1, v = this.stamp(key, w, h, fn, o.ang); if (o.rot || o.sy) { c.save(); c.translate(x, y); if (o.rot) c.rotate(o.rot); c.scale(s, s * (o.sy || 1)); c.drawImage(v, -w / 2, -h / 2, w, h); c.restore(); } else c.drawImage(v, x - w / 2 * s, y - h / 2 * s, w * s, h * s); },
+
+  paintGround() {
+    const [cv, c] = canvasK(), r = rand(29), p = pen(c, 0, 11), soil = ["#7d5e76", "#6a4f6d", "#594562", "#4a3956"];
+    c.fillStyle = soil[1]; c.fillRect(0, M - 10, W, H); c.lineCap = "round";
+    for (let i = 0; i < W * (H - M) / 90; i++) { const x = r() * W, y = M + r() * (H - M), b = clamp(Math.floor((y - M + noise(x / 70, y / 26) * 60 - 16) / ((H - M) / 4)), 0, 3), l = 8 + r() * 20, a = (r() - 0.5) * 0.35; c.globalAlpha = 0.4; c.strokeStyle = vary(soil[b], r, 22); c.lineWidth = 2 + r() * 5; c.beginPath(); c.moveTo(x - l, y - a * l); c.quadraticCurveTo(x, y + r() * 4, x + l, y + a * l); c.stroke(); }
+    for (let i = 0; i < W * (H - M) / 900; i++) { const x = r() * W, y = M + 14 + r() * (H - M - 20); c.globalAlpha = 0.45; c.strokeStyle = INK; c.lineWidth = 0.9; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 5, y + 1.5 - r() * 3, x + 8 + r() * 9, y); c.stroke(); }
+    c.globalAlpha = 1;
+    // hide small finds where no room or tunnel will be dug
+    const placed = []; for (const [rad, draw] of FINDS) for (let t = 0; t < 60; t++) { const x = 8 + r() * (W - 16), y = M + rad + 20 + r() * (H - M - rad * 2 - 22); if (LAY.rooms.some((R) => Math.hypot((x - R.x) / (R.rx + rad + 12), (y - R.y) / (R.ry + rad + 12)) < 1.05 || R.pts.some((q) => Math.hypot(q[0] - x, q[1] - y) < rad + 24)) || placed.some((q) => Math.hypot(q[0] - x, q[1] - y) < q[2] + rad + 14)) continue; placed.push([x, y, rad]); c.save(); c.translate(x, y); c.rotate((r() - 0.5) * 0.5); draw(p); c.restore(); break; }
+    for (let i = 0; i < W / 30; i++) { let x = r() * W, y = M; if (Math.abs(x - NEST.x) < 40) continue; for (let k = 0; k < 6; k++) { const nx = x + (r() - 0.5) * 15, ny = y + 5 + r() * 9; for (const [w, col] of [[4 - k * 0.45, INK], [2.2 - k * 0.3, "#b79bb0"]]) { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x, y); c.lineTo(nx, ny); c.stroke(); } x = nx; y = ny; } }
+    c.save(); c.beginPath(); c.moveTo(0, 0); c.lineTo(W, 0); for (let x = W; x >= -6; x -= 6) c.lineTo(x, edgeY(x)); c.closePath(); c.clip(); c.fillStyle = "#3d6a66"; c.fillRect(0, 0, W, M);
+    for (let y = -4; y < M + 12; y += 2.6) for (let k = 0; k < W / 21; k++) { const x = r() * W, d = fbm(x / 70, y / 44), tip = r(); blade(c, x, y + r() * 3, 8 + d * 17, (noise(x / 110, y / 80) - 0.4) * 17 + (r() - 0.5) * 6, 2.3, vary(tip < 0.07 ? "#a9d6bd" : d > 0.56 ? "#5fa186" : d > 0.44 ? "#458073" : "#326163", r, 14)); }
+    for (let i = 0; i < W * M / 1150; i++) {   // pencilled tufts
+      const x = r() * W, y = 12 + r() * (M - 24), n = 3 + Math.floor(r() * 2); if (Math.hypot(x - NEST.x, y - NEST.y) < 50 || blanketAt(x - 5, y + 5)) continue;
+      for (let j = 0; j < n; j++) { const q = (j - (n - 1) / 2), l = 9 + r() * 7 - Math.abs(q) * 2; blade(c, x + q * 3, y, l, q * 3.4 + 1, 3.4, vary("#6db394", r, 18)); c.strokeStyle = INK; c.globalAlpha = 0.7; c.lineWidth = 0.9; c.beginPath(); c.moveTo(x + q * 3 - 1.7, y); c.quadraticCurveTo(x + q * 3 - 1 + q, y - l * 0.6, x + q * 6.4 + 1, y - l); c.quadraticCurveTo(x + q * 3 + 2 + q, y - l * 0.5, x + q * 3 + 1.7, y); c.stroke(); c.globalAlpha = 1; }
+    }
+    const bk = BL(), bw = 215 * bk, st = 1 / K; for (let y = 0; y < 175 * bk; y += st) for (let x = W - bw; x < W; x += st) { const v = blanketAt(x, y); if (v) { const edge = !blanketAt(x - 1.3, y + 1.6); c.fillStyle = edge ? INK : css(rgb(["", "#f4e8e6", "#d1909c", "#b2526a"][v]).map((q) => q + noise(x / 4, y / 4) * 16)); c.fillRect(x, y, st * 1.15, st * 1.15); } }
+    c.save(); c.translate(W, 0); c.scale(bk, bk); picnic(p); c.restore();
+    { const q = rand(33); for (let i = 0; i < 120; i++) { const a = q() * TAU, d = Math.sqrt(q()), s = 2.4 + q() * 3.4 * (1.2 - d * 0.6); p.oval(NEST.x + Math.cos(a) * 40 * d, NEST.y + 4 + Math.sin(a) * 21 * d, s, s * 0.85, 0, vary("#b98a6c", q, 26), { ink: 0.8 }); } }
+    const fs = []; { const q = rand(91); for (let i = 0; i < 1500 && fs.length < W * M / 5200; i++) { const x = 14 + q() * (W - 28), y = 24 + q() * (M - 56); if (noise(x / 95, y / 70) < 0.54 || Math.hypot(x - NEST.x, y - NEST.y) < 62 || blanketAt(x - 14, y + 14) || fs.some((f) => Math.hypot(f.x - x, f.y - y) < 17)) continue; fs.push({ x, y, s: 0.85 + q() * 0.5, k: Math.floor(q() * 5) }); } fs.sort((a, b) => a.y - b.y); }
+    for (const f of fs) { c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.moveTo(f.x, f.y); c.lineTo(f.x + 2, f.y + 11 * f.s); c.stroke(); const q = [["#fffaff", "#ffe08a"], ["#fffaff", "#ffe08a"], ["#cbb2ff", "#fff2c0"], ["#a4d4ff", "#fff2c0"], ["#ffb9da", "#ffe9a8"]][f.k]; daisy(p, f.x, f.y, f.s * 1.1, q[0], q[1], 6 + f.k % 3); }
+    c.restore();
+    for (let x = -4; x < W + 6; x += 1.9) { if (Math.abs(x - NEST.x) < 26) continue; const l = 16 + r() * 15, n = (r() - 0.5) * 12, y = edgeY(x) + 9 + r() * 5, inked = r() < 0.3; if (inked) blade(c, x, y + 0.6, l + 1.6, n, 4.6, INK); blade(c, x, y, l, n, 2.8, vary(["#326163", "#458073", "#74b798"][Math.floor(r() * 3)], r, 14)); }
+    return cv;
+  },
+  paintLeaves() {   // big leaves close to the viewer frame the scene
+    const [cv, f] = canvasK(), k = clamp(W / 700, 0.55, 1);
+    const leaf = (x, y, l, a, w) => { f.save(); f.translate(x, y); f.rotate(a); f.scale(k, k); const q = f.createLinearGradient(0, -w, 0, w); q.addColorStop(0, "#3a6284"); q.addColorStop(0.4, "#16294a"); q.addColorStop(1, "#0b1029"); f.fillStyle = q; f.beginPath(); f.moveTo(0, 0); f.quadraticCurveTo(l * 0.45, -w * 1.5, l, 0); f.quadraticCurveTo(l * 0.45, w * 1.5, 0, 0); f.fill(); f.strokeStyle = "#0a0820"; f.lineWidth = 1.8; f.stroke(); f.strokeStyle = "rgba(130,180,215,.4)"; f.lineWidth = 1.1; f.beginPath(); f.moveTo(4, 0); f.lineTo(l * 0.94, 0); for (let i = 1; i < 6; i++) for (const s of [-1, 1]) { f.moveTo(l * i * 0.14, 0); f.lineTo(l * (i * 0.14 + 0.11), s * w * 0.62 * Math.sin(i / 6.5 * Math.PI)); } f.stroke(); f.restore(); };
+    for (const [x, y, l, a, w] of [[-26, M * 0.5, 104, -0.5, 25], [-30, M * 0.3, 112, 0.1, 27], [W + 22, M * 0.92, 96, 3.75, 24], [W + 26, M * 0.75, 106, 3.2, 27]]) leaf(x, y, l, a, w); return cv;
+  },
+  soilCanvas() { const cv = mk(W * K, (H - this.top) * K), c = cv.getContext("2d"); c.scale(K, K); c.translate(0, -this.top); return [cv, c]; },
+  paintInside() { const [cv, c] = this.soilCanvas(), r = rand(12); c.fillStyle = "#b67c55"; c.fillRect(0, 0, W, H); c.lineCap = "round"; for (let i = 0; i < W * (H - M) / 160; i++) { const x = r() * W, y = this.top + r() * (H - this.top), l = 6 + r() * 14; c.globalAlpha = 0.35; c.strokeStyle = ["#d3965f", "#8e5742", "#c78955"][Math.floor(r() * 3)]; c.lineWidth = 3 + r() * 5; c.beginPath(); c.moveTo(x - l, y + r() * 6); c.lineTo(x + l, y - r() * 6); c.stroke(); } return cv; },
+  mask(sim, grow) {
+    const [cv, c] = this.soilCanvas(), pi = sim.progress().index; c.fillStyle = "#fff";
+    LAY.rooms.forEach((R, i) => { if (i > pi) return; const end = sim.dugTo(i), st = 4 / R.total; for (let u = 0; u <= end; u += st) { const q = pointAlong(R, u); c.beginPath(); c.arc(q.x, q.y, 12 + noise(u * 14 + i * 9, 3) * 3.4 + grow, 0, TAU); c.fill(); } const s = roomGrow(sim, i); if (s > 0.03) { smooth(c, roomPts(R, i, s, grow)); c.fill(); } }); return cv;
+  },
+  paintNest(sim) {
+    const [cv, c] = this.soilCanvas(), y0 = this.top, h = H - y0, m = this.mask(sim, 0);
+    const tint = (mask, col) => { const t = mk(cv.width, cv.height), q = t.getContext("2d"); q.drawImage(mask, 0, 0); q.globalCompositeOperation = "source-in"; if (typeof col === "string") { q.fillStyle = col; q.fillRect(0, 0, t.width, t.height); } else q.drawImage(col, 0, 0); return t; };
+    c.drawImage(tint(this.mask(sim, 5.2), INK), 0, y0, W, h); c.drawImage(tint(this.mask(sim, 3.6), "#edbd92"), 0, y0 + 0.6, W, h); c.drawImage(tint(this.mask(sim, 1.2), INK), 0, y0, W, h);
+    const inn = tint(m, this.inside), q = inn.getContext("2d"), inv = mk(cv.width, cv.height), iq = inv.getContext("2d"); iq.fillStyle = "#3a1c3a"; iq.fillRect(0, 0, inv.width, inv.height); iq.globalCompositeOperation = "destination-out"; iq.drawImage(m, 0, 0); q.globalCompositeOperation = "source-atop"; q.globalAlpha = 0.24; for (const d of [8, 5, 2.5]) q.drawImage(inv, 0, d * K);
+    c.drawImage(inn, 0, y0, W, h); return cv;
+  },
+
+  decor(c, sim, t, dt) {
+    const pi = sim.progress().index;
+    LAY.rooms.forEach((R, i) => {
+      const on = i < pi; this.lit[i] = clamp(this.lit[i] + (on ? dt / 1.5 : -9), 0, 1); if (!on) return;
+      const id = ROOMS[i].id, D = DECOR[id], k = Math.min(1.08, R.rx / 99), floor = R.y + 0.88 * (R.ry - 4) - 31 * k, ceil = R.y - R.ry - 5 + 49 * k, L = this.lit[i];
+      const pop = (n) => { const v = clamp(L * 2.4 - n * 0.16, 0, 1); return v >= 1 ? 1 : v <= 0 ? 0 : 1 + 1.9 * Math.pow(v - 1, 3) + 0.9 * Math.pow(v - 1, 2); };   // furniture springs up one piece at a time
+      const at = (key, x, y, w, h, fn, n, o = {}) => { const s = pop(n) * (o.s ?? 1); if (s > 0.02) this.put(c, key, R.x + x * k, floor + (o.base ?? y) * k - ((o.base ?? y) - y) * k * s, w, h, fn, { ...o, s: s * k }); };
+      if (D.top) { const s = pop(0); if (s > 0.02) this.put(c, id + "top", R.x, ceil, 216, 110, D.top, { s: k * s }); }
+      if (D.back) at(id + "back", 0, 0, 216, 110, D.back, 1, { base: 26 });
+      if (id === "nursery") { EGGS.forEach(([x, y, rot], n) => at("egg" + (n % 2), x, y, 26, 30, (p) => egg(p, n % 2), 2 + n, { rot: rot + Math.sin(t * 1.6 + n * 2) * 0.09 + 0.0001, base: 24 })); at("cradles", 0, 0, 216, 110, D.front, 1, { base: 26 }); }
+      if (id === "pantry") { const n = clamp(3 + Math.floor((sim.food - 65) / 14), 3, 12); let q = 0; for (let row = 0; row < 3; row++) for (let j = 0; j < 5 - row; j++) if (q++ < n) at("pc" + (q % 4), 26 + (j - (4 - row) / 2) * 13, 17 - row * 9, 24, 24, (p) => crumb(p, 0, 0, 7, (q % 4) + 1), 2 + q * 0.3); }
+      if (id === "garden") { const g = clamp(0.55 + (sim.food - 140) / 240, 0.55, 1); SHROOMS.forEach(([x, s, col], n) => { const v = pop(1 + n) * g * (1 + Math.sin(t * 1.3 + n) * 0.02); if (v > 0.02) { const S = s * 2.6, HH = s * 2.5; this.put(c, "m" + n, R.x + x * k, floor + (26 - (HH / 2 - 3) * v) * k, S, HH, (p) => { shroom({ oval: (a, b, ...z) => p.oval(a, b + HH / 2 - 3, ...z), poly: (a, ...z) => p.poly(a.map(([X, Y]) => [X, Y + HH / 2 - 3]), ...z) }, s, CAPS[col]); }, { s: v * k }); } }); }
+      if (id === "queen") at(t % 4.2 < 0.14 && t ? "qb" : "q", 0, 0, 120, 70, (p) => queen(p, t % 4.2 < 0.14 && t), 3, { sy: 1 + Math.sin(t * 2) * 0.012, base: 22 });
+    });
+  },
+  trails(sim, t, lite) {
+    const g = sim.grid(); this.sparks.length = 0;
+    for (let y = 0; y < g.rows; y++) for (let x = 0; x < g.cols; x++) { const i = y * g.cols + x, s = g.s[i]; if (s < 0.05) continue; for (let n = 0; n < (lite ? 1 : 2); n++) { const k = hash(i, n), q = hash(n + 3, i), d = ((t * 0.5 + q * 7) % 1) - 0.5; this.sparks.push([(x + 0.15 + k * 0.7) * CELL + g.dx[i] * d * 15, (y + 0.15 + q * 0.7) * CELL + g.dy[i] * d * 15, 1 + q * 1.3, Math.min(1, s * 1.7) * (1 - Math.abs(d) * 1.3)]); } }
+  },
+  light(c, sim, t, flash, lite) {
+    const skip = lite && (this.beat = !this.beat);   // lighter mode: refresh the glow every other frame
+    const wet = Math.min(1, sim.rain, 9 - Math.min(9, sim.rain) + 0.0001) || 0; if (!skip) this.lamps(sim, t, flash, wet);
+    c.globalCompositeOperation = "multiply"; c.drawImage(this.lv, 0, 0, W, H); c.globalCompositeOperation = "lighter";
+    for (const [x, y, r, a] of this.sparks) { c.globalAlpha = a * 0.55; c.drawImage(this.spark, x - r * 5, y - r * 5, r * 10, r * 10); c.globalAlpha = a; c.drawImage(this.core, x - r * 1.7, y - r * 1.7, r * 3.4, r * 3.4); c.drawImage(this.core, x - r * 1.1, y - r * 1.1, r * 2.2, r * 2.2); }
+    const done = sim.progress().index >= 4, n = done ? 30 : 11; for (let i = 0; i < n; i++) { const x = W * (0.5 + 0.49 * Math.sin(i * 2.4 + t * 0.09)), y = M * (0.42 + 0.4 * Math.sin(i * 1.7 + t * 0.13)), a = (0.5 + 0.5 * Math.sin(i * 3 + t * 1.4)) * (1 - wet); if (a < 0.02) continue; c.globalAlpha = a * 0.7; c.drawImage(this.spark, x - 11, y - 11, 22, 22); c.globalAlpha = a; c.fillStyle = "#fff4c4"; c.beginPath(); c.arc(x, y, 1.3, 0, TAU); c.fill(); }
+    c.globalAlpha = 1; c.globalCompositeOperation = "source-over"; const sw = Math.min(W / 2, 100), fw = this.front.width, fh = this.front.height, px = sw / W * fw; c.drawImage(this.front, 0, 0, px, fh, 0, 0, sw, H); c.drawImage(this.front, fw - px, 0, px, fh, W - sw, 0, sw, H);
+  },
+  lamps(sim, t, flash, wet) {
+    const l = this.l, glow = (img, x, y, r, a) => { l.globalAlpha = Math.min(1, a); l.drawImage(img, x - r, y - r, r * 2, r * 2); };
+    l.globalCompositeOperation = "source-over"; l.globalAlpha = 1; const f = l.createLinearGradient(0, 0, 0, H), m = M / H; f.addColorStop(0, mix("#8a92cc", "#626f9f", wet)); f.addColorStop(m * 0.9, mix("#6c74b2", "#4c5789", wet)); f.addColorStop(Math.min(1, m * 1.06), "#574f92"); f.addColorStop(1, "#403a70"); l.fillStyle = f; l.fillRect(0, 0, W, H);
+    l.globalCompositeOperation = "lighter"; glow(this.moon, W * 0.26, 20, 420, 0.42 * (1 - wet * 0.6));
+    const g = sim.grid(); for (let y = 0; y < g.rows; y += 2) for (let x = 0; x < g.cols; x += 2) { const s = g.s[y * g.cols + x]; if (s > 0.04) glow(this.amber, x * CELL + 5, y * CELL + 5, 44, Math.min(0.32, s * 0.5)); }
+    glow(this.amber, NEST.x, NEST.y, 88, 0.95);
+    LAY.rooms.forEach((R, i) => { const s = roomGrow(sim, i), L = this.lit[i], fl = 0.95 + Math.sin(t * 5 + i * 9) * 0.03; if (s < 0.05) return; if (!L) return glow(this.amber, R.x, R.y, R.rx, 0.4); const e = L * (2 - L); glow(this.amber, R.x, R.y - 6, R.rx * 1.3 * (0.4 + 0.6 * e), fl); for (const d of [-0.5, 0.5]) glow(this.amber, R.x + R.rx * d, R.y, R.rx * 0.95, 0.7 * e); if (i === 2) { glow(this.teal, R.x - R.rx * 0.27, R.y, R.rx * 0.8, 0.75 * e); glow(this.teal, R.x + R.rx * 0.3, R.y + 6, R.rx * 0.6, 0.45 * e); } if (L < 1) glow(this.amber, R.x, R.y, R.rx * 3 * Math.sin(L * Math.PI), 0.7); });
+    for (const a of sim.ants) glow(this.amber, a.x + Math.cos(a.a) * 12, a.y + Math.sin(a.a) * 12, a.load ? 44 : 36, a.load ? 0.8 : 0.6); for (const q of sim.crumbs) glow(this.amber, q.x, q.y, 48, 0.75); if (sim.berry) glow(this.amber, sim.berry.x, sim.berry.y, 62, 0.75); if (sim.bug) glow(this.moon, sim.bug.x, sim.bug.y, 40, 0.8);
+    for (const q of flash) glow(this.amber, q.x, q.y, q.r, q.a);
+  },
+  words(c, text, x, y, px, col = "#ffeccb") { c.font = `800 ${px}px ui-rounded, "SF Pro Rounded", Nunito, Quicksand, system-ui, sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.lineJoin = "round"; c.lineWidth = px * 0.26; c.strokeStyle = INK; c.strokeText(text, x, y); c.fillStyle = col; c.fillText(text, x, y); },
+};
+</script>
+<script id="sound-kit">
+"use strict";
+// All sound is made here, with no audio files. createSound works on a live audio
+// context or an offline one, so every sound can be measured in a test.
+function createSound(ctx, withNight = true) {
+  const SR = ctx.sampleRate, out = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain(), night = ctx.createGain(), rainBus = ctx.createGain();
+  const squash = ctx.createDynamicsCompressor(); squash.threshold.value = -16; squash.ratio.value = 5; squash.attack.value = 0.004; squash.release.value = 0.22;
+  out.gain.value = 0; dry.connect(squash); wet.connect(squash); night.connect(squash); rainBus.connect(squash); squash.connect(out); out.connect(ctx.destination);
+  let seed = 77; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const buffer = (secs, ch, fn) => { const b = ctx.createBuffer(ch, Math.ceil(secs * SR), SR); for (let c = 0; c < ch; c++) fn(b.getChannelData(c), c); return b; };
+
+  // a small wooden room of echo
+  const echo = ctx.createConvolver(); echo.buffer = buffer(2.2, 2, (d) => { let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / SR, k = 0.5 * Math.exp(-t * 1.4) + 0.06; lp += ((rnd() * 2 - 1) - lp) * k; d[i] = lp * Math.exp(-t * 3.1) * Math.min(1, t * 60); } });
+  const send = ctx.createGain(); send.connect(echo); echo.connect(wet); wet.gain.value = 0.85;
+  const hiss = buffer(2, 1, (d) => { for (let i = 0; i < d.length; i++) d[i] = rnd() * 2 - 1; });
+
+  // ---- building blocks. "at" is a time in seconds, "x" is left (-1) to right (1)
+  const place = (x, echoAmount) => { const g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null, s = ctx.createGain(); s.gain.value = echoAmount; if (p) { p.pan.value = Math.max(-0.8, Math.min(0.8, x)); g.connect(p); p.connect(dry); p.connect(s); } else { g.connect(dry); g.connect(s); } s.connect(send); return g; };
+  function osc(to, type, f, at, len, vol, attack = 0.004, bend = 1) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.setValueAtTime(f, at); if (bend !== 1) o.frequency.exponentialRampToValueAtTime(f * bend, at + len); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + attack); g.gain.exponentialRampToValueAtTime(0.0001, at + Math.max(len, attack + 0.02)); g.gain.linearRampToValueAtTime(0, at + Math.max(len, attack + 0.02) + 0.01); o.connect(g); g.connect(to); o.start(at); o.stop(at + Math.max(len, attack + 0.02) + 0.03); return o; }
+  function puffOf(to, at, len, vol, type, f, q = 0.8, attack = 0.003, bend = 1) { const s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = hiss; s.loop = true; b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f, at); if (bend !== 1) b.frequency.exponentialRampToValueAtTime(f * bend, at + len); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + attack); g.gain.exponentialRampToValueAtTime(0.0001, at + len); s.connect(b); b.connect(g); g.connect(to); s.start(at, rnd() * 1.5); s.stop(at + len + 0.02); }
+  // a thumb piano: a soft wooden tick, a round tone, and a bright ring that dies quickly
+  function pluck(f, at, vol = 0.2, x = 0, long = 1) { const p = place(x, 0.34), len = Math.min(2.4, (1.5 * long * 330) / Math.max(200, f) + 0.35); osc(p, "sine", f, at, len, vol); osc(p, "sine", f * 2.003, at, len * 0.45, vol * 0.2); osc(p, "sine", f * 5.42, at, 0.09, vol * 0.14, 0.002); puffOf(p, at, 0.03, vol * 0.5, "bandpass", 900 + f, 1.2, 0.001); }
+  function glass(f, at, vol, x) { const p = place(x, 0.7); osc(p, "sine", f, at, 0.7, vol, 0.012); osc(p, "sine", f * 2.76, at, 0.22, vol * 0.16, 0.006); }
+  function pad(f, at, len, vol, x = 0) { const p = place(x, 0.5), lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = Math.min(2200, f * 3.5); lp.connect(p); for (const d of [-1.6, 1.8]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = "triangle"; o.frequency.value = f; o.detune.value = d * 4; g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + len * 0.3); g.gain.linearRampToValueAtTime(0, at + len); o.connect(g); g.connect(lp); o.start(at); o.stop(at + len + 0.05); } }
+
+  // D major pentatonic, so any two notes sound right together
+  const note = (i) => { const s = [0, 2, 4, 7, 9]; return 146.83 * Math.pow(2, (Math.floor(i / 5) * 12 + s[((i % 5) + 5) % 5]) / 12); };
+  let step = 7, nextFood = 0, lastGlass = 0, glassNote = -1;
+  const play = {
+    crumb(at, x) { const p = place(x, 0.25); osc(p, "sine", 190, at, 0.16, 0.3, 0.003, 0.45); puffOf(p, at, 0.09, 0.22, "lowpass", 1100, 0.7, 0.002, 0.4); pluck(note(5), at + 0.03, 0.1, x); },
+    full(at, x) { const p = place(x, 0.2); osc(p, "sine", 294, at, 0.13, 0.24, 0.003, 0.8); osc(p, "sine", 220, at + 0.11, 0.16, 0.22, 0.003, 0.8); },
+    // each crumb delivered is the next note of a wandering tune, kept to an even beat
+    food(at, x) { if (nextFood > at + 0.55) return; const beat = 0.14, when = Math.max(at, nextFood); nextFood = when + beat; const r = rnd(); step += r < 0.36 ? 1 : r < 0.72 ? -1 : r < 0.86 ? 2 : -2; if (step > 14) step = 12; if (step < 5) step = 7; pluck(note(step), when, 0.13 + rnd() * 0.04, x); },
+    draw(at, x, high) { if (at - lastGlass < 0.075) return; const n = Math.round(10 + high * 9); if (n === glassNote && at - lastGlass < 0.2) return; lastGlass = at; glassNote = n; glass(note(n), at, 0.08, x); },
+    trail(at, x) { [10, 12, 14, 17].forEach((n, i) => glass(note(n), at + i * 0.055, 0.055, x)); },
+    squeak(at, x) { const p = place(x, 0.2), f = 880 + rnd() * 320, o = ctx.createOscillator(), g = ctx.createGain(), o2 = ctx.createGain(), h = ctx.createOscillator(); o.type = "sine"; h.type = "triangle"; for (const [q, m] of [[o, 1], [h, 2]]) { q.frequency.setValueAtTime(f * m, at); q.frequency.exponentialRampToValueAtTime(f * 1.75 * m, at + 0.07); q.frequency.exponentialRampToValueAtTime(f * 1.35 * m, at + 0.17); q.start(at); q.stop(at + 0.22); } o2.gain.value = 0.16; o.connect(g); h.connect(o2); o2.connect(g); g.connect(p); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.15, at + 0.018); g.gain.linearRampToValueAtTime(0.11, at + 0.11); g.gain.linearRampToValueAtTime(0, at + 0.2); },
+    ladybug(at, x) { const p = place(x, 0.2), lp = ctx.createBiquadFilter(), g = ctx.createGain(), o = ctx.createOscillator(), w = ctx.createOscillator(), wg = ctx.createGain(); lp.type = "lowpass"; lp.frequency.value = 900; o.type = "sawtooth"; o.frequency.setValueAtTime(120, at); o.frequency.linearRampToValueAtTime(210, at + 0.9); w.frequency.value = 27; wg.gain.value = 14; w.connect(wg); wg.connect(o.frequency); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.11, at + 0.09); g.gain.linearRampToValueAtTime(0, at + 1.1); o.connect(lp); lp.connect(g); g.connect(p); for (const q of [o, w]) { q.start(at); q.stop(at + 1.15); } },
+    hatch(at, x) { const p = place(x, 0.4); osc(p, "sine", 420, at, 0.07, 0.13, 0.003, 1.9); pluck(note(12), at + 0.07, 0.08, x); pluck(note(14), at + 0.15, 0.08, x); },
+    room(at, x, index = 0) {   // the floor rumbles, warmth swells, and a harp run climbs; each room starts higher
+      puffOf(place(x, 0.3), at, 0.9, 0.3, "lowpass", 160, 0.8, 0.08, 0.6); const base = [5, 6, 8, 5][index], run = [0, 2, 4, 5, 7, 9]; pad(note(base - 5), at + 0.05, 2.6, 0.06, x); pad(note(base - 3), at + 0.05, 2.6, 0.045, x); pad(note(base), at + 0.05, 2.6, 0.03, x); run.forEach((n, i) => pluck(note(base + n), at + 0.12 + i * 0.095, 0.15 - i * 0.008, x + (i - 2.5) * 0.1, 1.3)); glass(note(base + 14), at + 0.75, 0.045, x);
+    },
+    queen(at, x) { play.room(at, x, 3); const tune = [[10, 0.9], [12, 1.2], [14, 1.5], [12, 1.95], [15, 2.25], [14, 2.85], [17, 3.15]]; for (const [n, t] of tune) { pluck(note(n), at + t, 0.17, 0, 1.6); pluck(note(n - 5), at + t, 0.09, -0.2, 1.4); } pad(note(0), at + 2.2, 3.4, 0.07); pad(note(3), at + 2.2, 3.4, 0.05); pad(note(7), at + 2.2, 3.4, 0.035); [15, 17, 19, 20].forEach((n, i) => glass(note(n), at + 3.4 + i * 0.12, 0.05, (i - 1.5) * 0.3)); },
+    berry(at, x) { [7, 10, 9].forEach((n, i) => pluck(note(n), at + [0, 0.13, 0.36][i], 0.13, x)); },
+    heave(at, x) { osc(place(x, 0.3), "triangle", 98, at, 0.3, 0.2, 0.03, 1.35); [2, 5].forEach((n, i) => pluck(note(n), at + 0.16 + i * 0.16, 0.16, x)); },
+    march(at, x, beat) { pluck(note([0, 3, 2, 3][beat % 4]), at, 0.12, x, 0.7); },
+    home(at, x) { puffOf(place(x, 0.4), at, 0.5, 0.13, "bandpass", 900, 0.7, 0.12, 2.6); [5, 7, 9, 10, 12, 14, 15].forEach((n, i) => pluck(note(n), at + i * 0.07, 0.13, x + (i - 3) * 0.12, 1.2)); [17, 19].forEach((n, i) => glass(note(n), at + 0.56 + i * 0.11, 0.05, i - 0.5)); pad(note(5), at, 1.8, 0.05, x); },
+    drip(at, x) { const p = place(x, 0.5), f = 600 + rnd() * 900; osc(p, "sine", f, at, 0.07, 0.035, 0.002, 1.5); },
+    owl(at, x) { const p = place(x, 1.1); for (const [t, l, v] of [[0, 0.3, 0.5], [0.5, 0.16, 0.4], [0.72, 0.62, 0.62]]) { osc(p, "sine", 349, at + t, l, 0.055 * v, 0.06, 0.9); osc(p, "sine", 698, at + t, l, 0.006 * v, 0.06, 0.9); } },
+  };
+
+  // ---- the night: a breeze and two crickets, in long loops that never line up
+  const loop = (b, to, x, vol, rate = 1) => { const s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain(); s.buffer = b; s.loop = true; s.playbackRate.value = rate; g.gain.value = vol; if (p.pan) p.pan.value = x; s.connect(g); g.connect(p); p.connect(to); s.start(); };
+  // noise whose end fades into its start, so the loop has no click
+  const seamless = (secs, make) => buffer(secs, 2, (d) => { const n = d.length, f = Math.floor(SR * 0.5), raw = new Float32Array(n + f); make(raw); for (let i = 0; i < n; i++) d[i] = i < f ? raw[i] * Math.sqrt(i / f) + raw[n + i] * Math.sqrt(1 - i / f) : raw[i]; });
+  const cricket = (secs, f, gap, pulses) => buffer(secs, 1, (d) => { for (let t = 0.2; t < secs - 0.6; t += gap * (0.85 + rnd() * 0.4)) { if (rnd() < 0.18) { t += gap * 1.5; continue; } const v = 0.6 + rnd() * 0.4; for (let k = 0; k < pulses; k++) { const a = Math.floor((t + k * 0.034) * SR), n = Math.floor(0.024 * SR); for (let i = 0; i < n && a + i < d.length; i++) d[a + i] += Math.sin(i / n * Math.PI) ** 2 * v * (Math.sin(TAU2 * f * i / SR) + 0.12 * Math.sin(TAU2 * f * 2 * i / SR)); } } });
+  const TAU2 = Math.PI * 2;
+  function ambience() {
+    loop(seamless(11, (d) => { let a = 0, b = 0; for (let i = 0; i < d.length; i++) { a += ((rnd() * 2 - 1) - a) * 0.035; b += (a - b) * 0.05; d[i] = b * (1.5 + Math.sin(TAU2 * i / SR / 5.5)) * 1.6; } }), night, 0, 0.03);
+    loop(cricket(13, 3900, 0.62, 3), night, -0.55, 0.017); loop(cricket(17, 4350, 0.95, 4), night, 0.6, 0.011);
+    loop(seamless(7, (d) => { let a = 0, h = 0; for (let i = 0; i < d.length; i++) { const w = rnd() * 2 - 1; a += (w - a) * 0.3; h += (a - h) * 0.02; d[i] = (a - h) * (0.8 + 0.2 * Math.sin(TAU2 * i / SR / 3.5)) + (rnd() < 0.0007 ? (rnd() - 0.5) * 1.6 : 0); } }), rainBus, 0, 0.11);
+    rainBus.gain.value = 0;
+  }
+  if (withNight) ambience();
+  let owlIn = 14 + rnd() * 20, dripIn = 0, marchIn = 0, beat = 0;
+  return {
+    play: (name, x = 0, extra, at = ctx.currentTime + 0.01) => play[name](at, x, extra), names: Object.keys(play),
+    fade(on, at = ctx.currentTime) { out.gain.cancelScheduledValues(at); out.gain.setTargetAtTime(on ? 0.9 : 0, at, on ? 0.35 : 0.06); },
+    rain(on, at = ctx.currentTime) { rainBus.gain.setTargetAtTime(on ? 1 : 0, at, on ? 0.9 : 1.1); night.gain.setTargetAtTime(on ? 0.3 : 1, at, 1.2); },
+    // called every frame with what is going on in the garden
+    tick(dt, s) {
+      const now = ctx.currentTime + 0.01; if ((owlIn -= dt) < 0) { owlIn = 28 + rnd() * 40; if (!s.raining) play.owl(now, rnd() < 0.5 ? -0.7 : 0.7); }
+      if (s.raining && (dripIn -= dt) < 0) { dripIn = 0.05 + rnd() * 0.22; play.drip(now, rnd() * 1.6 - 0.8); }
+      if (s.berryX !== null && (marchIn -= dt) < 0) { marchIn = 0.42; play.march(now, s.berryX, beat++); }
+    },
+  };
+}
+</script>
+<script id="view">
+"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const box = $("game"), canvas = $("c"), g = canvas.getContext("2d"), grass = $("grass"), note = $("note");
+  const calmMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const KEY = "crumbs-colony";
+  const store = {   // storage can be blocked inside an embed; the game still runs
+    get() { try { return localStorage.getItem(KEY); } catch (e) { return null; } },
+    set(v) { try { localStorage.setItem(KEY, v); } catch (e) { /* not saved */ } },
+  };
+  let scale = 1, dpr = 1, sim, fx = [], flash = [], shownAnts = -1, clock = 0, lite = false, fitted = "", nestLayer, nestAt = -1, nestDug = -1;
+
+  function size() {
+    const w = Math.max(200, box.clientWidth), h = Math.max(200, box.clientHeight);
+    scale = Math.min(w / 360, h / 560);
+    return [w / scale, h / scale, w, h];
+  }
+  function start(save) {
+    const [w, h] = size();
+    sim = createSim({ W: w, H: h, seed: (Math.random() * 1e9) | 0, save });
+    fx = []; flash = []; const pi = sim.progress().index; art.lit = [0, 1, 2, 3].map((i) => i < pi ? 1 : 0); nestDug = -1; fit();
+  }
+  function fit() {
+    const [w, h, pw, ph] = size();
+    if (Math.abs(sim.lay.W - w) > 0.01 || Math.abs(sim.lay.H - h) > 0.01) sim.resize(w, h);
+    // enough pixels to look sharp, few enough to stay smooth
+    dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt((lite ? 0.55e6 : 2.1e6) / (pw * ph)));
+    const now = [pw, ph, dpr].join(); if (now === fitted) return; fitted = now;
+    canvas.width = Math.round(pw * dpr); canvas.height = Math.round(ph * dpr);
+    grass.style.height = sim.lay.meadowH * scale + "px";
+    art.setSize(w, h, scale * dpr, lite); nestDug = -1;
+  }
+
+  // ---------- little effects
+  const puff = (x, y, n, color, up = 20) => { for (let i = 0; i < n; i++) { const a = Math.random() * TAU, v = 10 + Math.random() * 28; fx.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - up, life: 0.7, r: 1 + Math.random() * 1.8, color }); } if (fx.length > 300) fx.splice(0, fx.length - 300); };
+  const say = (x, y, text) => fx.push({ x, y, vx: 0, vy: -16, life: 1.1, text });
+  function drawFx(dt) {
+    fx = fx.filter((f) => (f.life -= dt) > 0);
+    for (const f of fx) { f.x += f.vx * dt; f.y += f.vy * dt; if (!f.text) f.vy += 90 * dt; g.globalAlpha = Math.min(1, f.life * 2.5); if (f.text) art.words(g, f.text, f.x, f.y, 14, "#ffd28c"); else { g.fillStyle = f.color; g.beginPath(); g.arc(f.x, f.y, f.r, 0, TAU); g.fill(); } }
+    g.globalAlpha = 1;
+  }
+  const burst = (x, y, r, life = 0.9) => flash.push({ x, y, max: r, left: life, life });
+  function drawRain(t) {
+    const k = Math.min(1, sim.rain, (9 - sim.rain) * 2); if (sim.rain <= 0 || k <= 0) return;
+    g.strokeStyle = `rgba(190,215,255,${0.55 * k})`; g.lineWidth = 1.2; g.beginPath();
+    if (!calmMotion.matches) for (let i = 0; i < W / 7; i++) { const x = (i * 97.3) % W, y = ((i * 53.7 + t * 420) % (M + 20)) - 10; if (y < M - 14) { g.moveTo(x, y); g.lineTo(x - 2, y + 12); } }
+    for (let i = 0; i < W / 22; i++) { const q = (t * 1.5 + i * 0.37) % 1, n = Math.floor(t * 1.5 + i * 0.37), x = hash(i, n) * W, y = 20 + hash(n, i + 7) * (M - 40); g.moveTo(x + 7 * q, y); g.ellipse(x, y, 7 * q, 3 * q, 0, 0, TAU); }
+    g.stroke();
+  }
+
+  // ---------- sound: off until the visitor turns it on
+  let audio = null, sound = null, soundOn = false, quiet = 0;
+  const side = (x) => clamp((x / W) * 2 - 1, -1, 1) * 0.7;   // things on the left sound on the left
+  const hear = (name, x = W / 2, extra) => { if (soundOn && audio.state === "running") sound.play(name, side(x), extra); };
+  $("sound").onclick = () => {
+    clearTimeout(quiet);
+    if (!soundOn) { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); sound = sound || createSound(audio); audio.resume(); sound.fade(true); sound.rain(sim.rain > 0); sound.play("trail"); soundOn = true; } catch (e) { tell("Sound isn't available in this browser"); } }
+    else { soundOn = false; sound.fade(false); quiet = setTimeout(() => audio.suspend(), 500); }
+    $("sound").setAttribute("aria-pressed", soundOn); $("sound").title = soundOn ? "Turn sound off" : "Turn sound on";
+  };
+  document.addEventListener("visibilitychange", () => { if (soundOn) document.hidden ? audio.suspend() : audio.resume(); });
+
+  // ---------- messages
+  let noteLeft = 0, tip = 0;
+  const tell = (text, secs = 4) => { note.textContent = text; note.classList.add("on"); noteLeft = secs; };
+  const DONE = { nursery: "The nursery is ready!", pantry: "The pantry is ready!", garden: "The mushroom garden is ready!", queen: "The queen has moved in. Your nest is finished!" };
+  function handle(e) {
+    const { nest, rooms } = sim.lay;
+    if (e.type === "crumb") { hear("crumb", e.x); burst(e.x, e.y, 90); puff(e.x, e.y, 5, "#ffcf86"); if (tip === 0) { tip = 1; tell("Now drag from the nest to the crumb to show the ants the way", 9); } }
+    else if (e.type === "trail") { hear("trail"); if (tip === 1) { tip = 2; noteLeft = Math.min(noteLeft, 0.6); } }
+    else if (e.type === "full") { say(e.x, e.y - 8, "Plenty for now!"); hear("full", e.x); }
+    else if (e.type === "squeak") { hear("squeak", e.x); }
+    else if (e.type === "bugfly") hear("ladybug", sim.bug ? sim.bug.x : W / 2);
+    else if (e.type === "food") {
+      hear("food", sim.progress().index < 4 ? rooms[sim.progress().index].x : W / 2);
+      const p = sim.progress(); if (p.index < rooms.length) { const at = pointAlong(rooms[p.index], sim.dugTo(p.index)); puff(at.x, at.y, 4, "#9a6a43", 8); } save();
+    }
+    else if (e.type === "hatch") { hear("hatch", rooms[0].x); if (sim.vis[0] > 0.9) puff(rooms[0].x, rooms[0].y + 10, 6, "#fff0d4");  }
+    else if (e.type === "room") { tell(DONE[ROOMS[e.index].id], e.index === 3 ? 8 : 4); puff(rooms[e.index].x, rooms[e.index].y, e.index === 3 ? 60 : 30, "#ffd27a", 40); hear(e.index === 3 ? "queen" : "room", rooms[e.index].x, e.index); }
+    else if (e.type === "rain") { tell("Rain! It washes the trails away"); if (sound) sound.rain(true); }
+    else if (e.type === "rainend") { if (sound) sound.rain(false); }
+    else if (e.type === "berry") { tell("A strawberry! It takes a team to carry"); hear("berry", sim.berry ? sim.berry.x : W / 2); }
+    else if (e.type === "heave") hear("heave", e.x);
+    else if (e.type === "berryhome") { puff(nest.x, nest.y, 26, "#ffd27a", 40); burst(nest.x, nest.y, 260, 1.4); say(nest.x, nest.y - 26, "+" + BERRY_FOOD); hear("home", nest.x); }
+  }
+
+  // ---------- input
+  const at = (e) => { const r = box.getBoundingClientRect(); return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]; };
+  let press = null;
+  grass.addEventListener("pointerdown", (e) => {
+    if (press || e.button > 0) return;
+    const [x, y] = at(e); press = { id: e.pointerId, x, y, drag: false };
+    try { grass.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+  });
+  grass.addEventListener("pointermove", (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    const [x, y] = at(e);
+    if (!press.drag && Math.hypot(x - press.x, y - press.y) > 9) { press.drag = true; sim.startStroke(press.x, press.y); }
+    if (press.drag) { sim.strokeTo(x, y); hear("draw", x, clamp(1 - y / M, 0, 1)); }
+  });
+  const lift = (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    if (press.drag) sim.endStroke();
+    else if (e.type === "pointerup" && !sim.poke(press.x, press.y)) sim.dropCrumb(press.x, press.y);
+    press = null;
+  };
+  grass.addEventListener("pointerup", lift); grass.addEventListener("pointercancel", lift);
+  canvas.addEventListener("click", (e) => sim.poke(...at(e)));
+
+  let mark = null;   // keyboard marker
+  grass.addEventListener("keydown", (e) => {
+    const { W, meadowH, nest } = sim.lay, step = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[e.key];
+    if (!step && e.key !== "Enter" && e.key !== " " && e.key.toLowerCase() !== "t") return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault(); mark = mark || { x: W / 2, y: meadowH * 0.4 };
+    if (step) { mark.x = clamp(mark.x + step[0], 12, W - 12); mark.y = clamp(mark.y + step[1], 12, meadowH - 14); }
+    else if (e.key.toLowerCase() === "t") { sim.startStroke(nest.x, nest.y); for (let i = 1; i <= 30; i++) sim.strokeTo(lerp(nest.x, mark.x, i / 30), lerp(nest.y, mark.y, i / 30)); sim.endStroke(); }
+    else sim.dropCrumb(mark.x, mark.y);
+  });
+  grass.addEventListener("blur", () => { mark = null; });
+
+  const reset = $("reset"); let sure = 0;
+  reset.onclick = () => {
+    if (!sure) { sure = 4; tell("Press again to start over with a new nest", 4); return; }
+    sure = 0; tip = 0; start(null); if (sound) sound.rain(false); save(); welcome();
+  };
+  const save = () => store.set(sim.toSave());
+  const welcome = () => { if (sim.food) { tip = 2; tell("Welcome back!", 3); } else tell("Tap the grass to drop a crumb", 1e9); };
+
+  // ---------- main loop
+  const shadow = (x, y, rx, ry) => { g.fillStyle = "rgba(8,6,34,.45)"; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, TAU); g.fill(); };
+  const turnOf = (a) => ((Math.round(a / TAU * TURNS) % TURNS) + TURNS) % TURNS;
+  function drawAnt(a, dt) {
+    if (a.state === "under" && a.pause > 0 && a.u <= 0) return;
+    // everyone keeps right, so ants going in and out pass each other
+    const under = a.state === "under", lane = under ? 6.2 : a.state === "carry" || a.follow > 0 && sim.trailAt(a.x, a.y) > 0.05 ? 5 : 0; a.lane = (a.lane ?? lane) + (lane - (a.lane ?? lane)) * Math.min(1, dt * 5);
+    a.face = a.face === undefined ? a.a : a.face + Math.atan2(Math.sin(a.a - a.face), Math.cos(a.a - a.face)) * Math.min(1, dt * 12);
+    const hop = a.squeak > 0.5 && !calmMotion.matches ? Math.sin((0.9 - a.squeak) / 0.4 * Math.PI) * 8 : 0, n = turnOf(a.face), q = Math.floor(a.step / TAU * POSE) % POSE, k = a.size * (under ? 0.84 : 1);
+    const x = a.x - Math.sin(a.face) * a.lane, y = a.y + Math.cos(a.face) * a.lane; if (!under) shadow(x + 1.5, y + 3.5, 11 * k, 7.5 * k);
+    art.put(g, `a${n}.${q}.${a.load ? 1 : 0}`, x, y - hop, ANT, ANT, (p) => ant(p, q / POSE * TAU, a.load, ANTS), { ang: n / TURNS * TAU, s: k });
+    if (sim.rain > 0 && !under && a.state !== "lift") art.put(g, "leaf", x, y - 12 - hop, 34, 30, (p) => { p.stick(0, -8, 0, 9, 1.6, "#6b9a48"); p.poly([[-14, 1], [-11, -7], [0, -12], [11, -7], [14, 1], [6, -1.5], [0, 0], [-6, -1.5]], "#a8dc78"); });
+  }
+  function draw(dt) {
+    const t = calmMotion.matches ? 0 : clock, pi = sim.progress().index;
+    const dug = sim.vis.reduce((a, b) => a + b, 0) + pi * 10; if (nestDug < 0 || (Math.abs(dug - nestDug) > 0.006 && clock - nestAt > 0.12)) { nestLayer = art.paintNest(sim); nestDug = dug; nestAt = clock; }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(art.bg, 0, 0, canvas.width, canvas.height); g.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0); g.imageSmoothingQuality = "low";
+    g.drawImage(nestLayer, 0, art.top, W, H - art.top); art.decor(g, sim, t, dt);
+    if (pi < 4) { const R = LAY.rooms[pi]; g.setLineDash([2, 8]); g.lineCap = "round"; g.lineWidth = 2.6; g.strokeStyle = "#ffeccb"; g.globalAlpha = 0.75; smooth(g, roomPts(R, pi, 1)); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+    art.trails(sim, t, lite);
+    for (const q of sim.crumbs) { const r = 5.5 + q.left * 1.25, z = r * 3.2, pop = calmMotion.matches ? 1 : Math.min(1, q.age * 5); shadow(q.x + 2, q.y + r * 0.45, r * 1.05 * pop, r * 0.75 * pop); art.put(g, "c" + q.left + "." + Math.round(q.shape * 9), q.x, q.y, z, z, (p) => crumb(p, 0, 0, r, Math.round(q.shape * 9) / 9), { s: pop }); }
+    const b = sim.bug, bug = () => { const n = turnOf(b.a); if (!b.fly) shadow(b.x + 2, b.y + 4, 14, 11); art.put(g, (b.fly ? "f" : "b") + n, b.x, b.y, 60, 60, (p) => { if (b.fly) for (const s of [-1, 1]) p.oval(-6, s * 14, 13, 6, s * 0.5, "#dfe8ff"); ladybug(p); }, { ang: n / TURNS * TAU }); };
+    if (b && !b.fly) bug();
+    for (const a of sim.ants) drawAnt(a, dt);
+    const y = sim.berry; if (y) { shadow(y.x + 2, y.y + 9, 18, 12); art.put(g, "berry", y.x, y.y - (y.moving && t ? 3 + Math.sin(t * 9) : 0), 50, 58, berry); }
+    if (b && b.fly) bug();
+    drawRain(t);
+    flash = flash.filter((f) => (f.left -= dt) > 0); for (const f of flash) { const q = 1 - f.left / f.life; f.r = f.max * (0.4 + 0.6 * q); f.a = (1 - q) * 0.9; }
+    art.light(g, sim, t, flash, lite);
+    if (mark) { g.strokeStyle = "#ffb454"; g.lineWidth = 2.5; g.beginPath(); g.ellipse(mark.x, mark.y, 10, 10, 0, 0, TAU); g.stroke(); }
+    if (pi < 4) { const R = LAY.rooms[pi]; art.words(g, `${sim.progress().have}/${ROOMS[pi].cost}`, R.x, R.y - 6, 25); art.words(g, ROOMS[pi].name, R.x, R.y + 17, 14, "#ffd9a0"); }
+    if (y && !y.moving) art.words(g, `${y.team.length}/${y.need}`, y.x, y.y - 48, 15);
+    for (const a of sim.ants) if (a.squeak > 0) art.words(g, "eep!", a.x, a.y - 26, 14);
+    drawFx(dt);
+  }
+  function frame(dt) {
+    clock += dt;
+    for (let left = dt; left > 1e-6; left -= 1 / 60) sim.step(Math.min(left, 1 / 60));
+    for (const e of sim.events.splice(0)) handle(e);
+    if (noteLeft > 0 && (noteLeft -= dt) <= 0) note.classList.remove("on");
+    if (sure > 0 && (sure -= dt) <= 0) sure = 0;
+    if (sim.ants.length !== shownAnts) { shownAnts = sim.ants.length; $("n").textContent = shownAnts; }
+    reset.hidden = sim.food === 0;
+    if (soundOn && audio.state === "running") sound.tick(dt, { raining: sim.rain > 0, berryX: sim.berry && sim.berry.moving ? side(sim.berry.x) : null });
+    draw(dt);
+  }
+  // if a device can't keep up, switch once to a lighter picture
+  let slow = 0, warm = 0;
+  function watchSpeed(dt) { if (lite || (warm += dt) < 3) return; slow = slow * 0.98 + (dt > 0.03 ? 0.02 : 0); if (slow > 0.6) { lite = true; fit(); } }
+  let last = 0, wait = 0;
+  requestAnimationFrame(function loop(now) {
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
+    if (!document.hidden) { frame(dt); watchSpeed(dt); }
+    requestAnimationFrame(loop);
+  });
+  const later = () => { clearTimeout(wait); wait = setTimeout(fit, 120); };   // repaint once the size settles
+  start(store.get()); welcome();
+  if ("ResizeObserver" in window) new ResizeObserver(later).observe(box); else addEventListener("resize", later);
+  window.crumbs = { get sim() { return sim; }, frame, get lite() { return lite; }, get audio() { return audio; } };   // for testing
+})();
+</script>
+</body>
+</html>

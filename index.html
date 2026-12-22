@@ -160,6 +160,35 @@ body.lights-off .note h1 {
 body.lights-off .status-on { opacity: 0; }
 body.lights-off .status-off { opacity: 1; }
 
+/* Only there in the dark. Zero width, so it never moves the centred note. */
+.in-grass {
+  display: block;
+  width: 0;
+  height: 0;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .45s ease, height .45s ease, visibility 0s linear .45s;
+}
+body.lights-off .in-grass {
+  height: 1.8em;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 1.6s ease 1.5s, height .6s ease 1.1s, visibility 0s linear 1.1s;
+}
+.in-grass a {
+  padding: 13px 0;
+  color: #96928b;
+  text-decoration: none;
+  transition: color .4s ease;
+}
+.in-grass a:hover,
+.in-grass a:focus-visible { color: #c4beb2; }
+.in-grass a:focus-visible {
+  outline: 1px dashed rgba(196, 190, 178, .5);
+  outline-offset: -6px;
+}
+
 .contact {
   display: inline-flex;
   align-items: baseline;
@@ -397,6 +426,7 @@ body.lights-off .chain-glint {
 @media (prefers-reduced-motion: reduce) {
   .caret { animation: none; }
   body, .note, .note h1, .light-status > span { transition-duration: .15s; }
+  .in-grass, body.lights-off .in-grass { transition: opacity .15s ease; }
 }
 </style>
 </head>
@@ -541,7 +571,7 @@ body.lights-off .chain-glint {
 <main>
   <div class="note">
     <h1>evening builds</h1>
-    <p>a quiet corner of<br>the internet.<br><span class="light-status"><span class="status-on">the light's on.</span><span class="status-off" aria-hidden="true">the light's off.</span></span></p>
+    <p>a quiet corner of<br>the internet.<br><span class="light-status"><span class="status-on">the light's on.</span><span class="status-off" aria-hidden="true">the light's off.</span></span><span class="in-grass"><a href="crumbs/">something's moving in the grass.</a></span></p>
     <div class="contact">
       <a href="mailto:me@eveningbuilds.com">&gt; me@eveningbuilds.com<span class="caret">_</span></a>
       <button id="copy-addr" type="button" aria-label="Copy email address">copy</button>
@@ -1383,7 +1413,7 @@ body.lights-off .chain-glint {
     const pt = e.pointerType || 'mouse';
     if (pt === 'mouse' && typeof e.button === 'number' && e.button !== 0) return;
     lastPointer = { x: e.clientX, y: e.clientY, t: performance.now() };
-    const hitContact = e.target && e.target.closest && e.target.closest('.contact');
+    const hitContact = e.target && e.target.closest && e.target.closest('.contact, .in-grass');
     const hitLamp = e.target === lampEl || lampEl.contains(e.target);
     const hitChain = e.target === chainEl || chainEl.contains(e.target);
     const hitHook = e.target === hookEl || hookEl.contains(e.target);
@@ -1499,7 +1529,7 @@ body.lights-off .chain-glint {
       return;
     }
     if (!state.hung && state.carryMode === 'mouse') {
-      if (e.target && e.target.closest && e.target.closest('.contact')) return;
+      if (e.target && e.target.closest && e.target.closest('.contact, .in-grass')) return;
       rehangLamp();
     }
   });
